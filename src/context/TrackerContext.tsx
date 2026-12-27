@@ -99,9 +99,14 @@ interface TrackerContextValue {
   exportBackup: () => Promise<string>;
   importBackup: (rawJson: string) => Promise<void>;
 
-  // Cloud Sync (Supabase)
+  // Cloud Sync & Auth (Supabase)
+  authReady: boolean;
+  guestMode: boolean;
+  enterGuestMode: () => void;
+  exitGuestMode: () => void;
   syncConfigured: boolean;
   syncUserEmail: string | null;
+  syncUserName: string | null;
   syncStatus: SyncStatus;
   lastSyncedAt: string | null;
   syncError: string | null;
@@ -109,6 +114,7 @@ interface TrackerContextValue {
   signUpWithEmail: (
     email: string,
     password: string,
+    displayName?: string,
   ) => Promise<{ error: string | null; needsEmailConfirm?: boolean }>;
   signOut: () => Promise<void>;
   syncNow: () => Promise<void>;
@@ -134,20 +140,47 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
   const snapshotRef = useRef<TrackerSnapshot>(EMPTY_SNAPSHOT);
   snapshotRef.current = snapshot;
 
-  // Cloud sync state
-  const [syncUser, setSyncUser] = useState<{ id: string; email: string | null } | null>(null);
+  // Cloud sync & auth state
+  const [authReady, setAuthReady] = useState(!isSupabaseConfigured);
+  const [guestMode, setGuestMode] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('takipp:v1:guestMode') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [syncUser, setSyncUser] = useState<{
+    id: string;
+    email: string | null;
+    name: string | null;
+  } | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(() =>
     typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'idle',
   );
-  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(() => readSyncMeta().lastSyncedAt);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [localMutationTick, setLocalMutationTick] = useState(0);
   const markLocalDirty = useCallback(() => {
     setLocalMutationTick((t) => t + 1);
   }, []);
 
+  const enterGuestMode = useCallback(() => {
+    window.localStorage.setItem('takipp:v1:guestMode', '1');
+    setGuestMode(true);
+  }, []);
+
+  const exitGuestMode = useCallback(() => {
+    window.localStorage.removeItem('takipp:v1:guestMode');
+    setGuestMode(false);
+  }, []);
+
   useEffect(() => {
+    if (!authReady) return;
     let active = true;
+    const scopeId = syncUser?.id ?? null;
+    dataRepository.setScope(scopeId);
+    setLastSyncedAt(readSyncMeta(scopeId).lastSyncedAt);
+    setLoading(true);
     dataRepository
       .loadSnapshot()
       .then(async (data) => {
@@ -176,7 +209,7 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [authReady, syncUser?.id]);
 
   const addWorkoutDay = useCallback(
     async (name: string): Promise<WorkoutDay> => {
@@ -820,10 +853,10 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
     setSyncStatus('syncing');
     setSyncError(null);
     try {
-      const meta = readSyncMeta();
+      const meta = readSyncMeta(userId);
       if (meta.pendingPush) {
         const pushedAt = await pushRemoteSnapshot(userId, snapshotRef.current);
-        writeSyncMeta({ lastSyncedAt: pushedAt, pendingPush: false });
+        writeSyncMeta({ lastSyncedAt: pushedAt, pendingPush: false }, userId);
         setLastSyncedAt(pushedAt);
         setSyncStatus('synced');
         return;
@@ -835,13 +868,13 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
           const hydrated = await dataRepository.replaceSnapshot(remote.payload);
           setSnapshot(hydrated);
         }
-        writeSyncMeta({ lastSyncedAt: remote.updated_at, pendingPush: false });
+        writeSyncMeta({ lastSyncedAt: remote.updated_at, pendingPush: false }, userId);
         setLastSyncedAt(remote.updated_at);
         setSyncStatus('synced');
       } else {
         // First-time cloud sync: seed remote with current local data
         const pushedAt = await pushRemoteSnapshot(userId, snapshotRef.current);
-        writeSyncMeta({ lastSyncedAt: pushedAt, pendingPush: false });
+        writeSyncMeta({ lastSyncedAt: pushedAt, pendingPush: false }, userId);
         setLastSyncedAt(pushedAt);
         setSyncStatus('synced');
       }
@@ -857,22 +890,45 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
 
   // Auth session listener
   useEffect(() => {
-    if (!supabase) return;
+    if (!supabase) {
+      setAuthReady(true);
+      return;
+    }
     let active = true;
 
-    supabase.auth.getSession().then(({ data }) => {
-      if (!active) return;
-      const user = data.session?.user;
-      if (user) {
-        setSyncUser({ id: user.id, email: user.email ?? null });
-      }
-    });
+    const extractUser = (u: { id: string; email?: string; user_metadata?: Record<string, unknown> }) => {
+      const metaName =
+        typeof u.user_metadata?.display_name === 'string' && u.user_metadata.display_name.trim()
+          ? u.user_metadata.display_name.trim()
+          : null;
+      const emailPrefix = u.email ? u.email.split('@')[0] : null;
+      return {
+        id: u.id,
+        email: u.email ?? null,
+        name: metaName ?? emailPrefix,
+      };
+    };
+
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!active) return;
+        const user = data.session?.user;
+        if (user) {
+          setSyncUser(extractUser(user));
+        }
+      })
+      .finally(() => {
+        if (active) setAuthReady(true);
+      });
 
     const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
       if (!active) return;
       const user = session?.user;
       if (user) {
-        setSyncUser({ id: user.id, email: user.email ?? null });
+        window.localStorage.removeItem('takipp:v1:guestMode');
+        setGuestMode(false);
+        setSyncUser(extractUser(user));
       } else {
         setSyncUser(null);
         setSyncStatus('idle');
@@ -918,7 +974,7 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
     if (localMutationTick === 0 || !syncUser || !supabase) return;
 
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      writeSyncMeta({ lastSyncedAt: readSyncMeta().lastSyncedAt, pendingPush: true });
+      writeSyncMeta({ lastSyncedAt: readSyncMeta(syncUser.id).lastSyncedAt, pendingPush: true }, syncUser.id);
       setSyncStatus('offline');
       return;
     }
@@ -927,12 +983,12 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
     const timer = window.setTimeout(async () => {
       try {
         const pushedAt = await pushRemoteSnapshot(syncUser.id, snapshotRef.current);
-        writeSyncMeta({ lastSyncedAt: pushedAt, pendingPush: false });
+        writeSyncMeta({ lastSyncedAt: pushedAt, pendingPush: false }, syncUser.id);
         setLastSyncedAt(pushedAt);
         setSyncError(null);
         setSyncStatus('synced');
       } catch (err) {
-        writeSyncMeta({ lastSyncedAt: readSyncMeta().lastSyncedAt, pendingPush: true });
+        writeSyncMeta({ lastSyncedAt: readSyncMeta(syncUser.id).lastSyncedAt, pendingPush: true }, syncUser.id);
         if (typeof navigator !== 'undefined' && !navigator.onLine) {
           setSyncStatus('offline');
         } else {
@@ -955,9 +1011,14 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
     async (
       email: string,
       password: string,
+      displayName?: string,
     ): Promise<{ error: string | null; needsEmailConfirm?: boolean }> => {
       if (!supabase) return { error: 'Supabase yapılandırılmamış.' };
-      const { data, error } = await supabase.auth.signUp({ email, password });
+      const { data, error } = await supabase.auth.signUp({
+        email,
+        password,
+        options: displayName ? { data: { display_name: displayName } } : undefined,
+      });
       if (error) return { error: error.message };
       return { error: null, needsEmailConfirm: !data.session };
     },
@@ -967,6 +1028,8 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
   const signOut = useCallback(async () => {
     if (!supabase) return;
     await supabase.auth.signOut();
+    window.localStorage.removeItem('takipp:v1:guestMode');
+    setGuestMode(false);
     setSyncUser(null);
     setSyncStatus('idle');
     setSyncError(null);
@@ -1018,8 +1081,13 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       updateSettings,
       exportBackup,
       importBackup,
+      authReady,
+      guestMode,
+      enterGuestMode,
+      exitGuestMode,
       syncConfigured: isSupabaseConfigured,
       syncUserEmail: syncUser?.email ?? null,
+      syncUserName: syncUser?.name ?? null,
       syncStatus,
       lastSyncedAt,
       syncError,
@@ -1060,6 +1128,10 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       updateSettings,
       exportBackup,
       importBackup,
+      authReady,
+      guestMode,
+      enterGuestMode,
+      exitGuestMode,
       syncUser,
       syncStatus,
       lastSyncedAt,

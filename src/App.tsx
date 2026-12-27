@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { AuthScreen } from './components/AuthScreen';
 import { BottomNav, type TabId } from './components/BottomNav';
 import { DashboardView } from './components/DashboardView';
 import { DateHeader } from './components/DateHeader';
@@ -8,8 +9,20 @@ import { WorkoutView } from './components/WorkoutView';
 import { TrackerProvider, useTracker } from './context/TrackerContext';
 
 function AppShell() {
-  const { loading } = useTracker();
+  const { authReady, loading, syncConfigured, syncUserEmail, guestMode } = useTracker();
   const [activeTab, setActiveTab] = useState<TabId>('dashboard');
+
+  if (!authReady) {
+    return (
+      <div className="flex min-h-dvh items-center justify-center bg-[#09090b] text-sm text-zinc-500">
+        Yükleniyor...
+      </div>
+    );
+  }
+
+  if (syncConfigured && !syncUserEmail && !guestMode) {
+    return <AuthScreen />;
+  }
 
   return (
     <div className="min-h-dvh bg-zinc-950 text-zinc-100">

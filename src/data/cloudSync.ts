@@ -8,16 +8,18 @@ export interface RemoteUserData {
   updated_at: string;
 }
 
-const SYNC_META_KEY = 'takipp:v1:syncMeta';
+function metaKey(userId?: string | null): string {
+  return userId ? `takipp:v1:u:${userId}:syncMeta` : 'takipp:v1:syncMeta';
+}
 
 interface SyncMeta {
   lastSyncedAt: string | null;
   pendingPush: boolean;
 }
 
-export function readSyncMeta(): SyncMeta {
+export function readSyncMeta(userId?: string | null): SyncMeta {
   try {
-    const raw = window.localStorage.getItem(SYNC_META_KEY);
+    const raw = window.localStorage.getItem(metaKey(userId));
     if (!raw) return { lastSyncedAt: null, pendingPush: false };
     const parsed = JSON.parse(raw) as Partial<SyncMeta>;
     return {
@@ -29,8 +31,8 @@ export function readSyncMeta(): SyncMeta {
   }
 }
 
-export function writeSyncMeta(meta: SyncMeta): void {
-  window.localStorage.setItem(SYNC_META_KEY, JSON.stringify(meta));
+export function writeSyncMeta(meta: SyncMeta, userId?: string | null): void {
+  window.localStorage.setItem(metaKey(userId), JSON.stringify(meta));
 }
 
 export async function fetchRemoteSnapshot(userId: string): Promise<RemoteUserData | null> {

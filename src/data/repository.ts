@@ -16,6 +16,7 @@ import type {
  * Firebase Firestore or Supabase with zero UI changes.
  */
 export interface DataRepository {
+  setScope(scopeId: string | null): void;
   loadSnapshot(): Promise<TrackerSnapshot>;
   saveWorkoutDays(days: WorkoutDay[]): Promise<void>;
   saveWorkoutSession(session: WorkoutSession): Promise<void>;
