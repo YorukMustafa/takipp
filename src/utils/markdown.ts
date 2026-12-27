@@ -1,0 +1,125 @@
+import type {
+  Book,
+  DateKey,
+  NutritionDayLog,
+  UserSettings,
+  WeightEntry,
+  WorkoutSession,
+} from '../data/types';
+import { formatTurkishDate } from './date';
+
+export interface DailyReportInput {
+  date: DateKey;
+  workoutSessions: WorkoutSession[];
+  nutritionLog: NutritionDayLog | undefined;
+  noSugarStreak: number;
+  latestWeight: WeightEntry | undefined;
+  pagesReadToday: number;
+  monthlyPagesTotal: number;
+  activeBook: Book | undefined;
+  settings: UserSettings;
+}
+
+export function buildDailyMarkdownReport(input: DailyReportInput): string {
+  const {
+    date,
+    workoutSessions,
+    nutritionLog,
+    noSugarStreak,
+    latestWeight,
+    pagesReadToday,
+    monthlyPagesTotal,
+    activeBook,
+    settings,
+  } = input;
+
+  const entries = nutritionLog?.entries ?? [];
+  const totalKcal = entries.reduce((sum, e) => sum + e.kcal, 0);
+  const totalProtein = entries.reduce((sum, e) => sum + e.proteinGrams, 0);
+  const remainingKcal = settings.calorieTarget - totalKcal;
+  const noSugar = nutritionLog?.noSugarJunk ?? false;
+
+  const checkedMeals = entries.filter((e) => Boolean(e.presetId));
+
+  const completedSets = workoutSessions.reduce(
+    (sum, s) =>
+      sum + s.exercises.reduce((eSum, ex) => eSum + ex.sets.filter((st) => st.completed).length, 0),
+    0,
+  );
+  const totalSets = workoutSessions.reduce(
+    (sum, s) => sum + s.exercises.reduce((eSum, ex) => eSum + ex.sets.length, 0),
+    0,
+  );
+  const workoutDone = workoutSessions.some((s) => s.completed) || completedSets > 0;
+
+  const activeBookPct = activeBook
+    ? Math.min(100, Math.round((activeBook.currentPage / Math.max(1, activeBook.totalPages)) * 100))
+    : 0;
+
+  const lines: string[] = [
+    `# Günlük Takip Raporu — ${formatTurkishDate(date)} (${date})`,
+    '',
+    '## Özet',
+    `- **Antrenman:** ${
+      workoutDone
+        ? `Tamamlandı (${workoutSessions.map((s) => s.workoutDayName).join(', ')} — ${completedSets}/${totalSets} set)`
+        : 'Yapılmadı'
+    }`,
+    `- **Kalori:** ${totalKcal} / ${settings.calorieTarget} kcal (${
+      remainingKcal >= 0 ? `Kalan: ${remainingKcal} kcal` : `Fazla: ${Math.abs(remainingKcal)} kcal`
+    })`,
+    `- **Protein:** ${totalProtein} / ${settings.proteinTarget} g`,
+    `- **Kilo:** ${
+      latestWeight
+        ? `${latestWeight.weightKg.toFixed(1)} kg (Hedef: ${settings.weightStartKg} → ${settings.weightGoalKg} kg)`
+        : 'Kayıt yok'
+    }`,
+    `- **Şeker / Abur Cubur Yok:** ${noSugar ? 'Evet' : 'Hayır'} (Seri: ${noSugarStreak} gün)`,
+    `- **Okuma:** ${pagesReadToday} / ${settings.readingDailyGoal} sayfa (Aylık toplam: ${monthlyPagesTotal} sayfa)`,
+  ];
+
+  if (activeBook) {
+    lines.push(
+      `- **Aktif Kitap:** ${activeBook.title} (${activeBook.currentPage} / ${activeBook.totalPages} syf · %${activeBookPct})`,
+    );
+  }
+
+  if (checkedMeals.length > 0) {
+    lines.push('', '## İşaretlenen Öğünler');
+    for (const meal of checkedMeals) {
+      lines.push(`- [x] **${meal.name}** (${meal.kcal} kcal · ${meal.proteinGrams}g protein)`);
+    }
+  }
+
+  if (workoutSessions.length > 0) {
+    lines.push('', '## Antrenman Detayı');
+    for (const session of workoutSessions) {
+      const sessionCompleted = session.exercises.reduce(
+        (sum, ex) => sum + ex.sets.filter((st) => st.completed).length,
+        0,
+      );
+      const sessionTotal = session.exercises.reduce((sum, ex) => sum + ex.sets.length, 0);
+      lines.push(`### ${session.workoutDayName} (${sessionCompleted}/${sessionTotal} set tamamlandı)`);
+      for (const ex of session.exercises) {
+        const completedOnly = ex.sets.filter((s) => s.completed);
+        const loggedSets =
+          completedOnly.length > 0
+            ? completedOnly
+            : ex.sets.filter((s) => s.weightKg !== null || s.reps !== null);
+
+        if (loggedSets.length === 0) {
+          lines.push(`- ${ex.exerciseName}: Tamamlanan set yok`);
+          continue;
+        }
+        const summary = loggedSets
+          .map((s) => `${s.weightKg ?? 0}kg×${s.reps ?? 0}${s.completed ? '✓' : ''}`)
+          .join(', ');
+        lines.push(
+          `- **${ex.exerciseName}** (${completedOnly.length}/${ex.sets.length} set): ${summary}`,
+        );
+      }
+    }
+  }
+
+  return lines.join('\n');
+}

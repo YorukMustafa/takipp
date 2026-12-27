@@ -1,0 +1,834 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import {
+  DEFAULT_FOOD_PRESETS,
+  DEFAULT_SETTINGS,
+  DEFAULT_WORKOUT_DAYS,
+  dataRepository,
+  type Book,
+  type DateKey,
+  type ExerciseTemplate,
+  type FoodEntry,
+  type LoggedExercise,
+  type LoggedSet,
+  type NutritionDayLog,
+  type ReadingDayLog,
+  type SavedFoodPreset,
+  type TrackerSnapshot,
+  type UserSettings,
+  type WeightEntry,
+  type WorkoutDay,
+  type WorkoutSession,
+} from '../data';
+import { createId, toDateKey } from '../utils/date';
+
+interface PreviousExerciseRef {
+  sessionDate: DateKey;
+  sets: LoggedSet[];
+}
+
+interface TrackerContextValue {
+  loading: boolean;
+  selectedDate: DateKey;
+  setSelectedDate: (date: DateKey) => void;
+  workoutDays: WorkoutDay[];
+  workoutSessions: WorkoutSession[];
+  nutritionDays: Record<DateKey, NutritionDayLog>;
+  foodPresets: SavedFoodPreset[];
+  weightEntries: WeightEntry[];
+  readingDays: Record<DateKey, ReadingDayLog>;
+  books: Book[];
+  settings: UserSettings;
+
+  // Workout program builder
+  addWorkoutDay: (name: string) => Promise<WorkoutDay>;
+  updateWorkoutDay: (dayId: string, name: string) => Promise<void>;
+  deleteWorkoutDay: (dayId: string) => Promise<void>;
+  addExercise: (dayId: string, input: { name: string; targetSets: number; repRange: string }) => Promise<void>;
+  updateExercise: (
+    dayId: string,
+    exerciseId: string,
+    input: { name: string; targetSets: number; repRange: string },
+  ) => Promise<void>;
+  deleteExercise: (dayId: string, exerciseId: string) => Promise<void>;
+
+  // Workout session logger
+  startOrGetSession: (day: WorkoutDay, date: DateKey) => Promise<WorkoutSession>;
+  updateSession: (session: WorkoutSession) => Promise<void>;
+  deleteSession: (sessionId: string) => Promise<void>;
+  getPreviousExerciseRef: (
+    workoutDayId: string,
+    exerciseId: string,
+    exerciseName: string,
+    beforeDate: DateKey,
+  ) => PreviousExerciseRef | null;
+
+  // Nutrition & habits
+  addFoodEntry: (
+    date: DateKey,
+    input: { name: string; kcal: number; proteinGrams: number; isQuickProtein?: boolean },
+  ) => Promise<void>;
+  deleteFoodEntry: (date: DateKey, entryId: string) => Promise<void>;
+  addFoodPreset: (input: { name: string; kcal: number; proteinGrams: number }) => Promise<void>;
+  deleteFoodPreset: (presetId: string) => Promise<void>;
+  toggleFoodPresetForDate: (date: DateKey, preset: SavedFoodPreset) => Promise<void>;
+  toggleNoSugarJunk: (date: DateKey) => Promise<void>;
+
+  // Weight
+  addWeightEntry: (date: DateKey, weightKg: number) => Promise<void>;
+  deleteWeightEntry: (entryId: string) => Promise<void>;
+
+  // Reading & Books
+  setReadingPages: (date: DateKey, pages: number, syncActiveBook?: boolean) => Promise<void>;
+  addBook: (input: { title: string; totalPages: number; currentPage?: number; setAsActive?: boolean }) => Promise<void>;
+  setActiveBook: (bookId: string) => Promise<void>;
+  updateBookCurrentPage: (bookId: string, newPage: number, syncDate?: DateKey) => Promise<void>;
+  markBookCompleted: (bookId: string, syncDate?: DateKey) => Promise<void>;
+  reopenBook: (bookId: string) => Promise<void>;
+  deleteBook: (bookId: string) => Promise<void>;
+
+  // Settings & backup
+  updateSettings: (patch: Partial<UserSettings>) => Promise<void>;
+  exportBackup: () => Promise<string>;
+  importBackup: (rawJson: string) => Promise<void>;
+}
+
+const TrackerContext = createContext<TrackerContextValue | null>(null);
+
+const EMPTY_SNAPSHOT: TrackerSnapshot = {
+  workoutDays: DEFAULT_WORKOUT_DAYS,
+  workoutSessions: [],
+  nutritionDays: {},
+  foodPresets: DEFAULT_FOOD_PRESETS,
+  weightEntries: [],
+  readingDays: {},
+  books: [],
+  settings: DEFAULT_SETTINGS,
+};
+
+export function TrackerProvider({ children }: { children: React.ReactNode }) {
+  const [loading, setLoading] = useState(true);
+  const [selectedDate, setSelectedDate] = useState<DateKey>(() => toDateKey());
+  const [snapshot, setSnapshot] = useState<TrackerSnapshot>(EMPTY_SNAPSHOT);
+
+  useEffect(() => {
+    let active = true;
+    dataRepository
+      .loadSnapshot()
+      .then(async (data) => {
+        if (!active) return;
+        let nextData = data;
+        if (!Array.isArray(data.workoutDays) || data.workoutDays.length === 0) {
+          const seededDays = DEFAULT_WORKOUT_DAYS.map((d) => ({
+            ...d,
+            exercises: d.exercises.map((e) => ({ ...e })),
+          }));
+          nextData = { ...nextData, workoutDays: seededDays };
+          await dataRepository.saveWorkoutDays(seededDays);
+        }
+        if (!Array.isArray(data.foodPresets) || data.foodPresets.length === 0) {
+          const seededPresets = DEFAULT_FOOD_PRESETS.map((p) => ({ ...p }));
+          nextData = { ...nextData, foodPresets: seededPresets };
+          await dataRepository.saveFoodPresets(seededPresets);
+        }
+        if (active) {
+          setSnapshot(nextData);
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const addWorkoutDay = useCallback(
+    async (name: string): Promise<WorkoutDay> => {
+      const trimmed = name.trim();
+      const newDay: WorkoutDay = {
+        id: createId('day'),
+        name: trimmed,
+        exercises: [],
+        order: snapshot.workoutDays.length,
+        createdAt: new Date().toISOString(),
+      };
+      const nextDays = [...snapshot.workoutDays, newDay];
+      setSnapshot((prev) => ({ ...prev, workoutDays: nextDays }));
+      await dataRepository.saveWorkoutDays(nextDays);
+      return newDay;
+    },
+    [snapshot.workoutDays],
+  );
+
+  const updateWorkoutDay = useCallback(
+    async (dayId: string, name: string) => {
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      const nextDays = snapshot.workoutDays.map((d) => (d.id === dayId ? { ...d, name: trimmed } : d));
+      setSnapshot((prev) => ({ ...prev, workoutDays: nextDays }));
+      await dataRepository.saveWorkoutDays(nextDays);
+    },
+    [snapshot.workoutDays],
+  );
+
+  const deleteWorkoutDay = useCallback(
+    async (dayId: string) => {
+      const nextDays = snapshot.workoutDays
+        .filter((d) => d.id !== dayId)
+        .map((d, idx) => ({ ...d, order: idx }));
+      setSnapshot((prev) => ({ ...prev, workoutDays: nextDays }));
+      await dataRepository.saveWorkoutDays(nextDays);
+    },
+    [snapshot.workoutDays],
+  );
+
+  const addExercise = useCallback(
+    async (dayId: string, input: { name: string; targetSets: number; repRange: string }) => {
+      const trimmed = input.name.trim();
+      if (!trimmed) return;
+      const nextDays = snapshot.workoutDays.map((d) => {
+        if (d.id !== dayId) return d;
+        const newEx: ExerciseTemplate = {
+          id: createId('ex'),
+          name: trimmed,
+          targetSets: Math.max(1, Math.min(20, Math.round(input.targetSets || 3))),
+          repRange: input.repRange.trim() || '8-12',
+          order: d.exercises.length,
+        };
+        return { ...d, exercises: [...d.exercises, newEx] };
+      });
+      setSnapshot((prev) => ({ ...prev, workoutDays: nextDays }));
+      await dataRepository.saveWorkoutDays(nextDays);
+    },
+    [snapshot.workoutDays],
+  );
+
+  const updateExercise = useCallback(
+    async (
+      dayId: string,
+      exerciseId: string,
+      input: { name: string; targetSets: number; repRange: string },
+    ) => {
+      const trimmed = input.name.trim();
+      if (!trimmed) return;
+      const nextDays = snapshot.workoutDays.map((d) => {
+        if (d.id !== dayId) return d;
+        return {
+          ...d,
+          exercises: d.exercises.map((ex) =>
+            ex.id === exerciseId
+              ? {
+                  ...ex,
+                  name: trimmed,
+                  targetSets: Math.max(1, Math.min(20, Math.round(input.targetSets || 3))),
+                  repRange: input.repRange.trim() || '8-12',
+                }
+              : ex,
+          ),
+        };
+      });
+      setSnapshot((prev) => ({ ...prev, workoutDays: nextDays }));
+      await dataRepository.saveWorkoutDays(nextDays);
+    },
+    [snapshot.workoutDays],
+  );
+
+  const deleteExercise = useCallback(
+    async (dayId: string, exerciseId: string) => {
+      const nextDays = snapshot.workoutDays.map((d) => {
+        if (d.id !== dayId) return d;
+        return {
+          ...d,
+          exercises: d.exercises
+            .filter((ex) => ex.id !== exerciseId)
+            .map((ex, idx) => ({ ...ex, order: idx })),
+        };
+      });
+      setSnapshot((prev) => ({ ...prev, workoutDays: nextDays }));
+      await dataRepository.saveWorkoutDays(nextDays);
+    },
+    [snapshot.workoutDays],
+  );
+
+  const startOrGetSession = useCallback(
+    async (day: WorkoutDay, date: DateKey): Promise<WorkoutSession> => {
+      const existing = snapshot.workoutSessions.find(
+        (s) => s.date === date && s.workoutDayId === day.id,
+      );
+      if (existing) {
+        // Sync any newly added exercises from the template into the active session
+        const existingIds = new Set(existing.exercises.map((e) => e.exerciseId));
+        const missingExercises: LoggedExercise[] = day.exercises
+          .filter((ex) => !existingIds.has(ex.id))
+          .map((ex) => ({
+            exerciseId: ex.id,
+            exerciseName: ex.name,
+            targetSets: ex.targetSets,
+            repRange: ex.repRange,
+            sets: Array.from({ length: ex.targetSets }, (_, i) => ({
+              id: createId('set'),
+              setNumber: i + 1,
+              weightKg: null,
+              reps: null,
+              completed: false,
+            })),
+          }));
+
+        if (missingExercises.length === 0) return existing;
+
+        const synced: WorkoutSession = {
+          ...existing,
+          workoutDayName: day.name,
+          exercises: [...existing.exercises, ...missingExercises],
+          updatedAt: new Date().toISOString(),
+        };
+        setSnapshot((prev) => ({
+          ...prev,
+          workoutSessions: prev.workoutSessions.map((s) => (s.id === synced.id ? synced : s)),
+        }));
+        await dataRepository.saveWorkoutSession(synced);
+        return synced;
+      }
+
+      const newSession: WorkoutSession = {
+        id: createId('ses'),
+        date,
+        workoutDayId: day.id,
+        workoutDayName: day.name,
+        exercises: day.exercises.map((ex) => ({
+          exerciseId: ex.id,
+          exerciseName: ex.name,
+          targetSets: ex.targetSets,
+          repRange: ex.repRange,
+          sets: Array.from({ length: ex.targetSets }, (_, i) => ({
+            id: createId('set'),
+            setNumber: i + 1,
+            weightKg: null,
+            reps: null,
+            completed: false,
+          })),
+        })),
+        completed: false,
+        updatedAt: new Date().toISOString(),
+      };
+
+      setSnapshot((prev) => ({
+        ...prev,
+        workoutSessions: [...prev.workoutSessions, newSession],
+      }));
+      await dataRepository.saveWorkoutSession(newSession);
+      return newSession;
+    },
+    [snapshot.workoutSessions],
+  );
+
+  const updateSession = useCallback(async (session: WorkoutSession) => {
+    const stamped: WorkoutSession = { ...session, updatedAt: new Date().toISOString() };
+    setSnapshot((prev) => {
+      const exists = prev.workoutSessions.some((s) => s.id === stamped.id);
+      return {
+        ...prev,
+        workoutSessions: exists
+          ? prev.workoutSessions.map((s) => (s.id === stamped.id ? stamped : s))
+          : [...prev.workoutSessions, stamped],
+      };
+    });
+    await dataRepository.saveWorkoutSession(stamped);
+  }, []);
+
+  const deleteSession = useCallback(async (sessionId: string) => {
+    setSnapshot((prev) => ({
+      ...prev,
+      workoutSessions: prev.workoutSessions.filter((s) => s.id !== sessionId),
+    }));
+    await dataRepository.deleteWorkoutSession(sessionId);
+  }, []);
+
+  const getPreviousExerciseRef = useCallback(
+    (
+      workoutDayId: string,
+      exerciseId: string,
+      exerciseName: string,
+      beforeDate: DateKey,
+    ): PreviousExerciseRef | null => {
+      const normalizedName = exerciseName.trim().toLowerCase();
+      const priorSessions = snapshot.workoutSessions
+        .filter((s) => s.date < beforeDate)
+        .sort((a, b) => (a.date === b.date ? b.updatedAt.localeCompare(a.updatedAt) : b.date.localeCompare(a.date)));
+
+      // Prefer matching exerciseId in same workout day, fall back to same exerciseName in any prior session
+      const findMatch = (sessions: WorkoutSession[], matchById: boolean): PreviousExerciseRef | null => {
+        for (const session of sessions) {
+          const ex = session.exercises.find((item) =>
+            matchById
+              ? item.exerciseId === exerciseId
+              : item.exerciseName.trim().toLowerCase() === normalizedName,
+          );
+          if (ex) {
+            const hasNumbers = ex.sets.some(
+              (st) => st.weightKg !== null || st.reps !== null || st.completed,
+            );
+            if (hasNumbers) {
+              return { sessionDate: session.date, sets: ex.sets };
+            }
+          }
+        }
+        return null;
+      };
+
+      const sameDaySessions = priorSessions.filter((s) => s.workoutDayId === workoutDayId);
+      return (
+        findMatch(sameDaySessions, true) ??
+        findMatch(priorSessions, true) ??
+        findMatch(priorSessions, false)
+      );
+    },
+    [snapshot.workoutSessions],
+  );
+
+  const addFoodEntry = useCallback(
+    async (
+      date: DateKey,
+      input: { name: string; kcal: number; proteinGrams: number; isQuickProtein?: boolean },
+    ) => {
+      const existing = snapshot.nutritionDays[date] ?? {
+        date,
+        entries: [],
+        noSugarJunk: false,
+        updatedAt: new Date().toISOString(),
+      };
+      const entry: FoodEntry = {
+        id: createId('food'),
+        name: input.name.trim() || 'Öğün',
+        kcal: Math.max(0, Math.round(input.kcal || 0)),
+        proteinGrams: Math.max(0, Math.round(input.proteinGrams || 0)),
+        isQuickProtein: input.isQuickProtein,
+        createdAt: new Date().toISOString(),
+      };
+      const nextLog: NutritionDayLog = {
+        ...existing,
+        entries: [entry, ...existing.entries],
+        updatedAt: new Date().toISOString(),
+      };
+      setSnapshot((prev) => ({
+        ...prev,
+        nutritionDays: { ...prev.nutritionDays, [date]: nextLog },
+      }));
+      await dataRepository.saveNutritionDay(nextLog);
+    },
+    [snapshot.nutritionDays],
+  );
+
+  const deleteFoodEntry = useCallback(
+    async (date: DateKey, entryId: string) => {
+      const existing = snapshot.nutritionDays[date];
+      if (!existing) return;
+      const nextLog: NutritionDayLog = {
+        ...existing,
+        entries: existing.entries.filter((e) => e.id !== entryId),
+        updatedAt: new Date().toISOString(),
+      };
+      setSnapshot((prev) => ({
+        ...prev,
+        nutritionDays: { ...prev.nutritionDays, [date]: nextLog },
+      }));
+      await dataRepository.saveNutritionDay(nextLog);
+    },
+    [snapshot.nutritionDays],
+  );
+
+  const addFoodPreset = useCallback(
+    async (input: { name: string; kcal: number; proteinGrams: number }) => {
+      const trimmed = input.name.trim();
+      if (!trimmed) return;
+      const preset: SavedFoodPreset = {
+        id: createId('preset'),
+        name: trimmed,
+        kcal: Math.max(0, Math.round(input.kcal || 0)),
+        proteinGrams: Math.max(0, Math.round(input.proteinGrams || 0)),
+        createdAt: new Date().toISOString(),
+      };
+      const nextPresets = [preset, ...snapshot.foodPresets];
+      setSnapshot((prev) => ({ ...prev, foodPresets: nextPresets }));
+      await dataRepository.saveFoodPresets(nextPresets);
+    },
+    [snapshot.foodPresets],
+  );
+
+  const deleteFoodPreset = useCallback(
+    async (presetId: string) => {
+      const nextPresets = snapshot.foodPresets.filter((p) => p.id !== presetId);
+      setSnapshot((prev) => ({ ...prev, foodPresets: nextPresets }));
+      await dataRepository.saveFoodPresets(nextPresets);
+    },
+    [snapshot.foodPresets],
+  );
+
+  const toggleFoodPresetForDate = useCallback(
+    async (date: DateKey, preset: SavedFoodPreset) => {
+      const existing = snapshot.nutritionDays[date] ?? {
+        date,
+        entries: [],
+        noSugarJunk: false,
+        updatedAt: new Date().toISOString(),
+      };
+      const alreadyChecked = existing.entries.some((e) => e.presetId === preset.id);
+
+      const nextEntries: FoodEntry[] = alreadyChecked
+        ? existing.entries.filter((e) => e.presetId !== preset.id)
+        : [
+            {
+              id: createId('food'),
+              name: preset.name,
+              kcal: preset.kcal,
+              proteinGrams: preset.proteinGrams,
+              presetId: preset.id,
+              createdAt: new Date().toISOString(),
+            },
+            ...existing.entries,
+          ];
+
+      const nextLog: NutritionDayLog = {
+        ...existing,
+        entries: nextEntries,
+        updatedAt: new Date().toISOString(),
+      };
+      setSnapshot((prev) => ({
+        ...prev,
+        nutritionDays: { ...prev.nutritionDays, [date]: nextLog },
+      }));
+      await dataRepository.saveNutritionDay(nextLog);
+    },
+    [snapshot.nutritionDays],
+  );
+
+  const toggleNoSugarJunk = useCallback(
+    async (date: DateKey) => {
+      const existing = snapshot.nutritionDays[date] ?? {
+        date,
+        entries: [],
+        noSugarJunk: false,
+        updatedAt: new Date().toISOString(),
+      };
+      const nextLog: NutritionDayLog = {
+        ...existing,
+        noSugarJunk: !existing.noSugarJunk,
+        updatedAt: new Date().toISOString(),
+      };
+      setSnapshot((prev) => ({
+        ...prev,
+        nutritionDays: { ...prev.nutritionDays, [date]: nextLog },
+      }));
+      await dataRepository.saveNutritionDay(nextLog);
+    },
+    [snapshot.nutritionDays],
+  );
+
+  const addWeightEntry = useCallback(async (date: DateKey, weightKg: number) => {
+    const clean = Math.round(weightKg * 10) / 10;
+    if (!Number.isFinite(clean) || clean <= 0) return;
+    const entry: WeightEntry = {
+      id: createId('wt'),
+      date,
+      weightKg: clean,
+      createdAt: new Date().toISOString(),
+    };
+    setSnapshot((prev) => {
+      const next = [entry, ...prev.weightEntries].sort((a, b) =>
+        a.date === b.date ? b.createdAt.localeCompare(a.createdAt) : b.date.localeCompare(a.date),
+      );
+      return { ...prev, weightEntries: next };
+    });
+    await dataRepository.saveWeightEntry(entry);
+  }, []);
+
+  const deleteWeightEntry = useCallback(async (entryId: string) => {
+    setSnapshot((prev) => ({
+      ...prev,
+      weightEntries: prev.weightEntries.filter((e) => e.id !== entryId),
+    }));
+    await dataRepository.deleteWeightEntry(entryId);
+  }, []);
+
+  const setReadingPages = useCallback(
+    async (date: DateKey, pages: number, syncActiveBook = false) => {
+      const clean = Math.max(0, Math.round(pages || 0));
+      const prevPages = snapshot.readingDays[date]?.pages ?? 0;
+      const delta = clean - prevPages;
+
+      const log: ReadingDayLog = {
+        date,
+        pages: clean,
+        updatedAt: new Date().toISOString(),
+      };
+
+      let nextBooks: Book[] | null = null;
+      if (syncActiveBook && delta !== 0) {
+        const activeBook = snapshot.books.find((b) => b.isActive && b.status === 'reading');
+        if (activeBook) {
+          const nextPage = Math.max(0, Math.min(activeBook.totalPages, activeBook.currentPage + delta));
+          nextBooks = snapshot.books.map((b) =>
+            b.id === activeBook.id ? { ...b, currentPage: nextPage } : b,
+          );
+        }
+      }
+
+      setSnapshot((prev) => ({
+        ...prev,
+        readingDays: { ...prev.readingDays, [date]: log },
+        books: nextBooks ?? prev.books,
+      }));
+      await dataRepository.saveReadingDay(log);
+      if (nextBooks) {
+        await dataRepository.saveBooks(nextBooks);
+      }
+    },
+    [snapshot.readingDays, snapshot.books],
+  );
+
+  const addBook = useCallback(
+    async (input: { title: string; totalPages: number; currentPage?: number; setAsActive?: boolean }) => {
+      const title = input.title.trim();
+      const totalPages = Math.max(1, Math.round(input.totalPages || 0));
+      if (!title || totalPages < 1) return;
+
+      const currentPage = Math.max(0, Math.min(totalPages, Math.round(input.currentPage || 0)));
+      const hasActive = snapshot.books.some((b) => b.isActive && b.status === 'reading');
+      const shouldBeActive = input.setAsActive ?? !hasActive;
+
+      const newBook: Book = {
+        id: createId('book'),
+        title,
+        totalPages,
+        currentPage,
+        status: currentPage >= totalPages ? 'completed' : 'reading',
+        isActive: shouldBeActive && currentPage < totalPages,
+        startedAt: new Date().toISOString(),
+        completedAt: currentPage >= totalPages ? new Date().toISOString() : undefined,
+      };
+
+      const nextBooks = [
+        newBook,
+        ...snapshot.books.map((b) => (newBook.isActive ? { ...b, isActive: false } : b)),
+      ];
+      setSnapshot((prev) => ({ ...prev, books: nextBooks }));
+      await dataRepository.saveBooks(nextBooks);
+    },
+    [snapshot.books],
+  );
+
+  const setActiveBook = useCallback(
+    async (bookId: string) => {
+      const nextBooks = snapshot.books.map((b) => ({
+        ...b,
+        isActive: b.id === bookId && b.status === 'reading',
+      }));
+      setSnapshot((prev) => ({ ...prev, books: nextBooks }));
+      await dataRepository.saveBooks(nextBooks);
+    },
+    [snapshot.books],
+  );
+
+  const updateBookCurrentPage = useCallback(
+    async (bookId: string, newPage: number, syncDate?: DateKey) => {
+      const target = snapshot.books.find((b) => b.id === bookId);
+      if (!target) return;
+
+      const clamped = Math.max(0, Math.min(target.totalPages, Math.round(newPage || 0)));
+      const delta = clamped - target.currentPage;
+
+      const nextBooks = snapshot.books.map((b) =>
+        b.id === bookId ? { ...b, currentPage: clamped } : b,
+      );
+
+      let nextReadingLog: ReadingDayLog | null = null;
+      if (syncDate && delta > 0) {
+        const prevDaily = snapshot.readingDays[syncDate]?.pages ?? 0;
+        nextReadingLog = {
+          date: syncDate,
+          pages: prevDaily + delta,
+          updatedAt: new Date().toISOString(),
+        };
+      }
+
+      setSnapshot((prev) => ({
+        ...prev,
+        books: nextBooks,
+        readingDays: nextReadingLog
+          ? { ...prev.readingDays, [nextReadingLog.date]: nextReadingLog }
+          : prev.readingDays,
+      }));
+      await dataRepository.saveBooks(nextBooks);
+      if (nextReadingLog) {
+        await dataRepository.saveReadingDay(nextReadingLog);
+      }
+    },
+    [snapshot.books, snapshot.readingDays],
+  );
+
+  const markBookCompleted = useCallback(
+    async (bookId: string, syncDate?: DateKey) => {
+      const target = snapshot.books.find((b) => b.id === bookId);
+      if (!target) return;
+
+      const delta = Math.max(0, target.totalPages - target.currentPage);
+      const nextBooks = snapshot.books.map((b) =>
+        b.id === bookId
+          ? {
+              ...b,
+              currentPage: b.totalPages,
+              status: 'completed' as const,
+              isActive: false,
+              completedAt: new Date().toISOString(),
+            }
+          : b,
+      );
+
+      let nextReadingLog: ReadingDayLog | null = null;
+      if (syncDate && delta > 0) {
+        const prevDaily = snapshot.readingDays[syncDate]?.pages ?? 0;
+        nextReadingLog = {
+          date: syncDate,
+          pages: prevDaily + delta,
+          updatedAt: new Date().toISOString(),
+        };
+      }
+
+      setSnapshot((prev) => ({
+        ...prev,
+        books: nextBooks,
+        readingDays: nextReadingLog
+          ? { ...prev.readingDays, [nextReadingLog.date]: nextReadingLog }
+          : prev.readingDays,
+      }));
+      await dataRepository.saveBooks(nextBooks);
+      if (nextReadingLog) {
+        await dataRepository.saveReadingDay(nextReadingLog);
+      }
+    },
+    [snapshot.books, snapshot.readingDays],
+  );
+
+  const reopenBook = useCallback(
+    async (bookId: string) => {
+      const nextBooks = snapshot.books.map((b) =>
+        b.id === bookId
+          ? { ...b, status: 'reading' as const, completedAt: undefined }
+          : b,
+      );
+      setSnapshot((prev) => ({ ...prev, books: nextBooks }));
+      await dataRepository.saveBooks(nextBooks);
+    },
+    [snapshot.books],
+  );
+
+  const deleteBook = useCallback(
+    async (bookId: string) => {
+      const nextBooks = snapshot.books.filter((b) => b.id !== bookId);
+      setSnapshot((prev) => ({ ...prev, books: nextBooks }));
+      await dataRepository.saveBooks(nextBooks);
+    },
+    [snapshot.books],
+  );
+
+  const updateSettings = useCallback(
+    async (patch: Partial<UserSettings>) => {
+      const nextSettings: UserSettings = { ...snapshot.settings, ...patch };
+      setSnapshot((prev) => ({ ...prev, settings: nextSettings }));
+      await dataRepository.saveSettings(nextSettings);
+    },
+    [snapshot.settings],
+  );
+
+  const exportBackup = useCallback(async () => dataRepository.exportAll(), []);
+
+  const importBackup = useCallback(async (rawJson: string) => {
+    const next = await dataRepository.importAll(rawJson);
+    setSnapshot(next);
+  }, []);
+
+  const value = useMemo<TrackerContextValue>(
+    () => ({
+      loading,
+      selectedDate,
+      setSelectedDate,
+      workoutDays: snapshot.workoutDays,
+      workoutSessions: snapshot.workoutSessions,
+      nutritionDays: snapshot.nutritionDays,
+      foodPresets: snapshot.foodPresets,
+      weightEntries: snapshot.weightEntries,
+      readingDays: snapshot.readingDays,
+      books: snapshot.books,
+      settings: snapshot.settings,
+      addWorkoutDay,
+      updateWorkoutDay,
+      deleteWorkoutDay,
+      addExercise,
+      updateExercise,
+      deleteExercise,
+      startOrGetSession,
+      updateSession,
+      deleteSession,
+      getPreviousExerciseRef,
+      addFoodEntry,
+      deleteFoodEntry,
+      addFoodPreset,
+      deleteFoodPreset,
+      toggleFoodPresetForDate,
+      toggleNoSugarJunk,
+      addWeightEntry,
+      deleteWeightEntry,
+      setReadingPages,
+      addBook,
+      setActiveBook,
+      updateBookCurrentPage,
+      markBookCompleted,
+      reopenBook,
+      deleteBook,
+      updateSettings,
+      exportBackup,
+      importBackup,
+    }),
+    [
+      loading,
+      selectedDate,
+      snapshot,
+      addWorkoutDay,
+      updateWorkoutDay,
+      deleteWorkoutDay,
+      addExercise,
+      updateExercise,
+      deleteExercise,
+      startOrGetSession,
+      updateSession,
+      deleteSession,
+      getPreviousExerciseRef,
+      addFoodEntry,
+      deleteFoodEntry,
+      addFoodPreset,
+      deleteFoodPreset,
+      toggleFoodPresetForDate,
+      toggleNoSugarJunk,
+      addWeightEntry,
+      deleteWeightEntry,
+      setReadingPages,
+      addBook,
+      setActiveBook,
+      updateBookCurrentPage,
+      markBookCompleted,
+      reopenBook,
+      deleteBook,
+      updateSettings,
+      exportBackup,
+      importBackup,
+    ],
+  );
+
+  return <TrackerContext.Provider value={value}>{children}</TrackerContext.Provider>;
+}
+
+export function useTracker(): TrackerContextValue {
+  const ctx = useContext(TrackerContext);
+  if (!ctx) throw new Error('useTracker must be used within TrackerProvider');
+  return ctx;
+}
