@@ -27,6 +27,7 @@ export interface DataRepository {
   saveReadingDay(log: ReadingDayLog): Promise<void>;
   saveBooks(books: Book[]): Promise<void>;
   saveSettings(settings: UserSettings): Promise<void>;
+  replaceSnapshot(snapshot: Partial<TrackerSnapshot>): Promise<TrackerSnapshot>;
   exportAll(): Promise<string>;
   importAll(rawJson: string): Promise<TrackerSnapshot>;
 }

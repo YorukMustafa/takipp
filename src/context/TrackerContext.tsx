@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DEFAULT_FOOD_PRESETS,
   DEFAULT_SETTINGS,
@@ -19,6 +19,14 @@ import {
   type WorkoutDay,
   type WorkoutSession,
 } from '../data';
+import {
+  fetchRemoteSnapshot,
+  pushRemoteSnapshot,
+  readSyncMeta,
+  writeSyncMeta,
+  type SyncStatus,
+} from '../data/cloudSync';
+import { isSupabaseConfigured, supabase } from '../data/supabaseClient';
 import { createId, toDateKey } from '../utils/date';
 
 interface PreviousExerciseRef {
@@ -90,6 +98,20 @@ interface TrackerContextValue {
   updateSettings: (patch: Partial<UserSettings>) => Promise<void>;
   exportBackup: () => Promise<string>;
   importBackup: (rawJson: string) => Promise<void>;
+
+  // Cloud Sync (Supabase)
+  syncConfigured: boolean;
+  syncUserEmail: string | null;
+  syncStatus: SyncStatus;
+  lastSyncedAt: string | null;
+  syncError: string | null;
+  signInWithEmail: (email: string, password: string) => Promise<string | null>;
+  signUpWithEmail: (
+    email: string,
+    password: string,
+  ) => Promise<{ error: string | null; needsEmailConfirm?: boolean }>;
+  signOut: () => Promise<void>;
+  syncNow: () => Promise<void>;
 }
 
 const TrackerContext = createContext<TrackerContextValue | null>(null);
@@ -109,6 +131,20 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [selectedDate, setSelectedDate] = useState<DateKey>(() => toDateKey());
   const [snapshot, setSnapshot] = useState<TrackerSnapshot>(EMPTY_SNAPSHOT);
+  const snapshotRef = useRef<TrackerSnapshot>(EMPTY_SNAPSHOT);
+  snapshotRef.current = snapshot;
+
+  // Cloud sync state
+  const [syncUser, setSyncUser] = useState<{ id: string; email: string | null } | null>(null);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>(() =>
+    typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'idle',
+  );
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(() => readSyncMeta().lastSyncedAt);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [localMutationTick, setLocalMutationTick] = useState(0);
+  const markLocalDirty = useCallback(() => {
+    setLocalMutationTick((t) => t + 1);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -155,9 +191,10 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       const nextDays = [...snapshot.workoutDays, newDay];
       setSnapshot((prev) => ({ ...prev, workoutDays: nextDays }));
       await dataRepository.saveWorkoutDays(nextDays);
+      markLocalDirty();
       return newDay;
     },
-    [snapshot.workoutDays],
+    [snapshot.workoutDays, markLocalDirty],
   );
 
   const updateWorkoutDay = useCallback(
@@ -167,8 +204,9 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       const nextDays = snapshot.workoutDays.map((d) => (d.id === dayId ? { ...d, name: trimmed } : d));
       setSnapshot((prev) => ({ ...prev, workoutDays: nextDays }));
       await dataRepository.saveWorkoutDays(nextDays);
+      markLocalDirty();
     },
-    [snapshot.workoutDays],
+    [snapshot.workoutDays, markLocalDirty],
   );
 
   const deleteWorkoutDay = useCallback(
@@ -178,8 +216,9 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
         .map((d, idx) => ({ ...d, order: idx }));
       setSnapshot((prev) => ({ ...prev, workoutDays: nextDays }));
       await dataRepository.saveWorkoutDays(nextDays);
+      markLocalDirty();
     },
-    [snapshot.workoutDays],
+    [snapshot.workoutDays, markLocalDirty],
   );
 
   const addExercise = useCallback(
@@ -199,8 +238,9 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       });
       setSnapshot((prev) => ({ ...prev, workoutDays: nextDays }));
       await dataRepository.saveWorkoutDays(nextDays);
+      markLocalDirty();
     },
-    [snapshot.workoutDays],
+    [snapshot.workoutDays, markLocalDirty],
   );
 
   const updateExercise = useCallback(
@@ -229,8 +269,9 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       });
       setSnapshot((prev) => ({ ...prev, workoutDays: nextDays }));
       await dataRepository.saveWorkoutDays(nextDays);
+      markLocalDirty();
     },
-    [snapshot.workoutDays],
+    [snapshot.workoutDays, markLocalDirty],
   );
 
   const deleteExercise = useCallback(
@@ -246,8 +287,9 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       });
       setSnapshot((prev) => ({ ...prev, workoutDays: nextDays }));
       await dataRepository.saveWorkoutDays(nextDays);
+      markLocalDirty();
     },
-    [snapshot.workoutDays],
+    [snapshot.workoutDays, markLocalDirty],
   );
 
   const startOrGetSession = useCallback(
@@ -317,9 +359,10 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
         workoutSessions: [...prev.workoutSessions, newSession],
       }));
       await dataRepository.saveWorkoutSession(newSession);
+      markLocalDirty();
       return newSession;
     },
-    [snapshot.workoutSessions],
+    [snapshot.workoutSessions, markLocalDirty],
   );
 
   const updateSession = useCallback(async (session: WorkoutSession) => {
@@ -334,7 +377,8 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       };
     });
     await dataRepository.saveWorkoutSession(stamped);
-  }, []);
+    markLocalDirty();
+  }, [markLocalDirty]);
 
   const deleteSession = useCallback(async (sessionId: string) => {
     setSnapshot((prev) => ({
@@ -342,7 +386,8 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       workoutSessions: prev.workoutSessions.filter((s) => s.id !== sessionId),
     }));
     await dataRepository.deleteWorkoutSession(sessionId);
-  }, []);
+    markLocalDirty();
+  }, [markLocalDirty]);
 
   const getPreviousExerciseRef = useCallback(
     (
@@ -415,8 +460,9 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
         nutritionDays: { ...prev.nutritionDays, [date]: nextLog },
       }));
       await dataRepository.saveNutritionDay(nextLog);
+      markLocalDirty();
     },
-    [snapshot.nutritionDays],
+    [snapshot.nutritionDays, markLocalDirty],
   );
 
   const deleteFoodEntry = useCallback(
@@ -433,8 +479,9 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
         nutritionDays: { ...prev.nutritionDays, [date]: nextLog },
       }));
       await dataRepository.saveNutritionDay(nextLog);
+      markLocalDirty();
     },
-    [snapshot.nutritionDays],
+    [snapshot.nutritionDays, markLocalDirty],
   );
 
   const addFoodPreset = useCallback(
@@ -451,8 +498,9 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       const nextPresets = [preset, ...snapshot.foodPresets];
       setSnapshot((prev) => ({ ...prev, foodPresets: nextPresets }));
       await dataRepository.saveFoodPresets(nextPresets);
+      markLocalDirty();
     },
-    [snapshot.foodPresets],
+    [snapshot.foodPresets, markLocalDirty],
   );
 
   const deleteFoodPreset = useCallback(
@@ -460,8 +508,9 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       const nextPresets = snapshot.foodPresets.filter((p) => p.id !== presetId);
       setSnapshot((prev) => ({ ...prev, foodPresets: nextPresets }));
       await dataRepository.saveFoodPresets(nextPresets);
+      markLocalDirty();
     },
-    [snapshot.foodPresets],
+    [snapshot.foodPresets, markLocalDirty],
   );
 
   const toggleFoodPresetForDate = useCallback(
@@ -498,8 +547,9 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
         nutritionDays: { ...prev.nutritionDays, [date]: nextLog },
       }));
       await dataRepository.saveNutritionDay(nextLog);
+      markLocalDirty();
     },
-    [snapshot.nutritionDays],
+    [snapshot.nutritionDays, markLocalDirty],
   );
 
   const toggleNoSugarJunk = useCallback(
@@ -520,8 +570,9 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
         nutritionDays: { ...prev.nutritionDays, [date]: nextLog },
       }));
       await dataRepository.saveNutritionDay(nextLog);
+      markLocalDirty();
     },
-    [snapshot.nutritionDays],
+    [snapshot.nutritionDays, markLocalDirty],
   );
 
   const addWeightEntry = useCallback(async (date: DateKey, weightKg: number) => {
@@ -540,7 +591,8 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       return { ...prev, weightEntries: next };
     });
     await dataRepository.saveWeightEntry(entry);
-  }, []);
+    markLocalDirty();
+  }, [markLocalDirty]);
 
   const deleteWeightEntry = useCallback(async (entryId: string) => {
     setSnapshot((prev) => ({
@@ -548,7 +600,8 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       weightEntries: prev.weightEntries.filter((e) => e.id !== entryId),
     }));
     await dataRepository.deleteWeightEntry(entryId);
-  }, []);
+    markLocalDirty();
+  }, [markLocalDirty]);
 
   const setReadingPages = useCallback(
     async (date: DateKey, pages: number, syncActiveBook = false) => {
@@ -582,8 +635,9 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       if (nextBooks) {
         await dataRepository.saveBooks(nextBooks);
       }
+      markLocalDirty();
     },
-    [snapshot.readingDays, snapshot.books],
+    [snapshot.readingDays, snapshot.books, markLocalDirty],
   );
 
   const addBook = useCallback(
@@ -613,8 +667,9 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       ];
       setSnapshot((prev) => ({ ...prev, books: nextBooks }));
       await dataRepository.saveBooks(nextBooks);
+      markLocalDirty();
     },
-    [snapshot.books],
+    [snapshot.books, markLocalDirty],
   );
 
   const setActiveBook = useCallback(
@@ -625,8 +680,9 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       }));
       setSnapshot((prev) => ({ ...prev, books: nextBooks }));
       await dataRepository.saveBooks(nextBooks);
+      markLocalDirty();
     },
-    [snapshot.books],
+    [snapshot.books, markLocalDirty],
   );
 
   const updateBookCurrentPage = useCallback(
@@ -662,8 +718,9 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       if (nextReadingLog) {
         await dataRepository.saveReadingDay(nextReadingLog);
       }
+      markLocalDirty();
     },
-    [snapshot.books, snapshot.readingDays],
+    [snapshot.books, snapshot.readingDays, markLocalDirty],
   );
 
   const markBookCompleted = useCallback(
@@ -705,8 +762,9 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       if (nextReadingLog) {
         await dataRepository.saveReadingDay(nextReadingLog);
       }
+      markLocalDirty();
     },
-    [snapshot.books, snapshot.readingDays],
+    [snapshot.books, snapshot.readingDays, markLocalDirty],
   );
 
   const reopenBook = useCallback(
@@ -718,8 +776,9 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       );
       setSnapshot((prev) => ({ ...prev, books: nextBooks }));
       await dataRepository.saveBooks(nextBooks);
+      markLocalDirty();
     },
-    [snapshot.books],
+    [snapshot.books, markLocalDirty],
   );
 
   const deleteBook = useCallback(
@@ -727,8 +786,9 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       const nextBooks = snapshot.books.filter((b) => b.id !== bookId);
       setSnapshot((prev) => ({ ...prev, books: nextBooks }));
       await dataRepository.saveBooks(nextBooks);
+      markLocalDirty();
     },
-    [snapshot.books],
+    [snapshot.books, markLocalDirty],
   );
 
   const updateSettings = useCallback(
@@ -736,8 +796,9 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       const nextSettings: UserSettings = { ...snapshot.settings, ...patch };
       setSnapshot((prev) => ({ ...prev, settings: nextSettings }));
       await dataRepository.saveSettings(nextSettings);
+      markLocalDirty();
     },
-    [snapshot.settings],
+    [snapshot.settings, markLocalDirty],
   );
 
   const exportBackup = useCallback(async () => dataRepository.exportAll(), []);
@@ -745,7 +806,176 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
   const importBackup = useCallback(async (rawJson: string) => {
     const next = await dataRepository.importAll(rawJson);
     setSnapshot(next);
+    markLocalDirty();
+  }, [markLocalDirty]);
+
+  // --- Supabase Offline-First Cloud Sync ---
+  const pullOrSeedRemote = useCallback(async (userId: string) => {
+    if (!supabase) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setSyncStatus('offline');
+      return;
+    }
+
+    setSyncStatus('syncing');
+    setSyncError(null);
+    try {
+      const meta = readSyncMeta();
+      if (meta.pendingPush) {
+        const pushedAt = await pushRemoteSnapshot(userId, snapshotRef.current);
+        writeSyncMeta({ lastSyncedAt: pushedAt, pendingPush: false });
+        setLastSyncedAt(pushedAt);
+        setSyncStatus('synced');
+        return;
+      }
+
+      const remote = await fetchRemoteSnapshot(userId);
+      if (remote) {
+        if (!meta.lastSyncedAt || remote.updated_at > meta.lastSyncedAt) {
+          const hydrated = await dataRepository.replaceSnapshot(remote.payload);
+          setSnapshot(hydrated);
+        }
+        writeSyncMeta({ lastSyncedAt: remote.updated_at, pendingPush: false });
+        setLastSyncedAt(remote.updated_at);
+        setSyncStatus('synced');
+      } else {
+        // First-time cloud sync: seed remote with current local data
+        const pushedAt = await pushRemoteSnapshot(userId, snapshotRef.current);
+        writeSyncMeta({ lastSyncedAt: pushedAt, pendingPush: false });
+        setLastSyncedAt(pushedAt);
+        setSyncStatus('synced');
+      }
+    } catch (err) {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setSyncStatus('offline');
+      } else {
+        setSyncStatus('error');
+        setSyncError(err instanceof Error ? err.message : 'Eşitleme hatası');
+      }
+    }
   }, []);
+
+  // Auth session listener
+  useEffect(() => {
+    if (!supabase) return;
+    let active = true;
+
+    supabase.auth.getSession().then(({ data }) => {
+      if (!active) return;
+      const user = data.session?.user;
+      if (user) {
+        setSyncUser({ id: user.id, email: user.email ?? null });
+      }
+    });
+
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!active) return;
+      const user = session?.user;
+      if (user) {
+        setSyncUser({ id: user.id, email: user.email ?? null });
+      } else {
+        setSyncUser(null);
+        setSyncStatus('idle');
+        setSyncError(null);
+      }
+    });
+
+    return () => {
+      active = false;
+      listener.subscription.unsubscribe();
+    };
+  }, []);
+
+  // Sync on user login, online restore, or tab focus
+  useEffect(() => {
+    if (!syncUser || loading) return;
+    void pullOrSeedRemote(syncUser.id);
+
+    const handleOnline = () => {
+      void pullOrSeedRemote(syncUser.id);
+    };
+    const handleOffline = () => {
+      setSyncStatus('offline');
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void pullOrSeedRemote(syncUser.id);
+      }
+    };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [syncUser, loading, pullOrSeedRemote]);
+
+  // Debounced push after any local mutation
+  useEffect(() => {
+    if (localMutationTick === 0 || !syncUser || !supabase) return;
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      writeSyncMeta({ lastSyncedAt: readSyncMeta().lastSyncedAt, pendingPush: true });
+      setSyncStatus('offline');
+      return;
+    }
+
+    setSyncStatus('syncing');
+    const timer = window.setTimeout(async () => {
+      try {
+        const pushedAt = await pushRemoteSnapshot(syncUser.id, snapshotRef.current);
+        writeSyncMeta({ lastSyncedAt: pushedAt, pendingPush: false });
+        setLastSyncedAt(pushedAt);
+        setSyncError(null);
+        setSyncStatus('synced');
+      } catch (err) {
+        writeSyncMeta({ lastSyncedAt: readSyncMeta().lastSyncedAt, pendingPush: true });
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          setSyncStatus('offline');
+        } else {
+          setSyncStatus('error');
+          setSyncError(err instanceof Error ? err.message : 'Kaydetme hatası');
+        }
+      }
+    }, 650);
+
+    return () => window.clearTimeout(timer);
+  }, [localMutationTick, syncUser]);
+
+  const signInWithEmail = useCallback(async (email: string, password: string): Promise<string | null> => {
+    if (!supabase) return 'Supabase yapılandırılmamış.';
+    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    return error ? error.message : null;
+  }, []);
+
+  const signUpWithEmail = useCallback(
+    async (
+      email: string,
+      password: string,
+    ): Promise<{ error: string | null; needsEmailConfirm?: boolean }> => {
+      if (!supabase) return { error: 'Supabase yapılandırılmamış.' };
+      const { data, error } = await supabase.auth.signUp({ email, password });
+      if (error) return { error: error.message };
+      return { error: null, needsEmailConfirm: !data.session };
+    },
+    [],
+  );
+
+  const signOut = useCallback(async () => {
+    if (!supabase) return;
+    await supabase.auth.signOut();
+    setSyncUser(null);
+    setSyncStatus('idle');
+    setSyncError(null);
+  }, []);
+
+  const syncNow = useCallback(async () => {
+    if (!syncUser) return;
+    await pullOrSeedRemote(syncUser.id);
+  }, [syncUser, pullOrSeedRemote]);
 
   const value = useMemo<TrackerContextValue>(
     () => ({
@@ -788,6 +1018,15 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       updateSettings,
       exportBackup,
       importBackup,
+      syncConfigured: isSupabaseConfigured,
+      syncUserEmail: syncUser?.email ?? null,
+      syncStatus,
+      lastSyncedAt,
+      syncError,
+      signInWithEmail,
+      signUpWithEmail,
+      signOut,
+      syncNow,
     }),
     [
       loading,
@@ -821,6 +1060,14 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       updateSettings,
       exportBackup,
       importBackup,
+      syncUser,
+      syncStatus,
+      lastSyncedAt,
+      syncError,
+      signInWithEmail,
+      signUpWithEmail,
+      signOut,
+      syncNow,
     ],
   );
 

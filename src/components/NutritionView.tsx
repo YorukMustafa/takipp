@@ -2,11 +2,13 @@ import { useState } from 'react';
 import {
   Bookmark,
   Check,
+  ClipboardList,
   Flame,
   Pencil,
   Plus,
   Scale,
   Trash2,
+  Undo2,
   Utensils,
   Zap,
 } from 'lucide-react';
@@ -355,9 +357,25 @@ export function NutritionView() {
 
         {/* Quick Protein Buttons */}
         <div>
-          <div className="mb-2 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-            <Zap className="h-3.5 w-3.5 text-emerald-500" />
-            <span>Hızlı Protein</span>
+          <div className="mb-2 flex items-center justify-between">
+            <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+              <Zap className="h-3.5 w-3.5 text-emerald-500" />
+              <span>Hızlı Protein</span>
+            </div>
+            {(() => {
+              const lastQuick = entries.find((e) => e.isQuickProtein);
+              if (!lastQuick) return null;
+              return (
+                <button
+                  type="button"
+                  onClick={() => deleteFoodEntry(selectedDate, lastQuick.id)}
+                  className="flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-200 active:scale-95"
+                >
+                  <Undo2 className="h-3 w-3" />
+                  <span>Geri Al (+{lastQuick.proteinGrams}g)</span>
+                </button>
+              );
+            })()}
           </div>
           <div className="grid grid-cols-3 gap-2">
             {QUICK_PROTEIN_AMOUNTS.map((grams) => (
@@ -499,6 +517,69 @@ export function NutritionView() {
           )}
         </div>
 
+        {/* 4. Bugün Eklenenler (Today's Log) */}
+        <div className="border-t border-white/[0.06] pt-3.5 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <ClipboardList className="h-3.5 w-3.5 text-emerald-500" />
+              <span className="text-xs font-semibold text-zinc-200">Bugün Eklenenler</span>
+              <span className="rounded-full bg-zinc-900 px-2 py-0.5 text-[10px] font-semibold text-zinc-400 tabular-nums ring-1 ring-white/[0.06]">
+                {entries.length}
+              </span>
+            </div>
+            {entries.length > 0 && (
+              <button
+                type="button"
+                onClick={() => deleteFoodEntry(selectedDate, entries[0].id)}
+                className="flex items-center gap-1 rounded-lg border border-white/[0.07] bg-zinc-900 px-2 py-1 text-[11px] font-medium text-zinc-400 transition hover:border-white/[0.14] hover:text-zinc-200 active:scale-95"
+              >
+                <Undo2 className="h-3 w-3" />
+                <span>Geri Al</span>
+              </button>
+            )}
+          </div>
+
+          {entries.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-white/[0.07] bg-zinc-950/40 px-3 py-3 text-center text-xs text-zinc-500">
+              Bugün henüz öğün veya hızlı protein eklenmedi.
+            </p>
+          ) : (
+            <div className="space-y-1.5">
+              {entries.map((entry) => (
+                <div
+                  key={entry.id}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-zinc-950/70 px-3 py-2.5"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <p className="truncate text-sm font-medium text-zinc-100">{entry.name}</p>
+                      {entry.isQuickProtein && (
+                        <span className="shrink-0 rounded-full bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-400">
+                          Hızlı
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-zinc-500 tabular-nums">
+                      {entry.kcal > 0 ? `${entry.kcal} kcal` : '0 kcal'}
+                      {' · '}
+                      <span className="text-zinc-300">{entry.proteinGrams}g protein</span>
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => deleteFoodEntry(selectedDate, entry.id)}
+                    aria-label="Kaydı sil"
+                    title="Sil"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.06] bg-zinc-900 text-zinc-400 transition hover:border-rose-500/30 hover:bg-rose-500/15 hover:text-rose-400 active:scale-95"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
         {/* Meal / Food Entry Form */}
         <form onSubmit={handleAddFood} className="space-y-2.5 border-t border-white/[0.06] pt-3.5">
           <p className="text-xs font-semibold text-zinc-200">Öğün / Yiyecek Ekle</p>
@@ -546,35 +627,6 @@ export function NutritionView() {
             <span>Sık yenilenlere de kaydet</span>
           </label>
         </form>
-
-        {/* Entries List */}
-        {entries.length > 0 && (
-          <div className="space-y-1.5 border-t border-white/[0.06] pt-3.5">
-            {entries.map((entry) => (
-              <div
-                key={entry.id}
-                className="flex items-center justify-between rounded-xl border border-white/[0.05] bg-zinc-950/60 px-3 py-2.5"
-              >
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium text-zinc-200">{entry.name}</p>
-                  <p className="text-xs text-zinc-500 tabular-nums">
-                    {entry.kcal > 0 ? `${entry.kcal} kcal` : '0 kcal'}
-                    {' · '}
-                    <span className="text-zinc-300">{entry.proteinGrams}g protein</span>
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => deleteFoodEntry(selectedDate, entry.id)}
-                  aria-label="Kaydı sil"
-                  className="rounded-lg p-1.5 text-zinc-600 transition hover:bg-rose-500/15 hover:text-rose-400"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
       </section>
 
       {/* 4. Weight Log (75 -> 80 kg Progress Bar + Trend Chart) */}

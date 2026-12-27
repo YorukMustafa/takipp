@@ -22,6 +22,7 @@ import {
 } from '../utils/date';
 import { buildDailyMarkdownReport } from '../utils/markdown';
 import type { TabId } from './BottomNav';
+import { CloudSyncCard } from './CloudSyncCard';
 import { ProgressRing } from './ProgressRing';
 import { WeeklyActivityStrip } from './WeeklyActivityStrip';
 
@@ -423,6 +424,9 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
           )}
         </button>
       </div>
+
+      {/* Cloud Sync / Account Card */}
+      <CloudSyncCard />
 
       {/* Subtle Local Backup Footer */}
       <section className="rounded-2xl border border-white/[0.05] bg-[#121215]/70 px-3.5 py-3">
