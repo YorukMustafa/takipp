@@ -1,10 +1,8 @@
-// Supabase Edge Function: analyze-meal
-// Deploy with: supabase functions deploy analyze-meal
-// Secret required: supabase secrets set GEMINI_API_KEY=your_key
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Headers': '*',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 
@@ -22,7 +20,10 @@ Deno.serve(async (req: Request) => {
     const apiKey = Deno.env.get('GEMINI_API_KEY');
     if (!apiKey) {
       return new Response(
-        JSON.stringify({ error: 'Sunucuda GEMINI_API_KEY tanımlı değil.' }),
+        JSON.stringify({
+          error:
+            'Sunucuda GEMINI_API_KEY tanımlı değil. Supabase → Edge Functions → Secrets kısmına ücretsiz Gemini API anahtarını ekle.',
+        }),
         { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
       );
     }
@@ -48,34 +49,44 @@ JSON şeması:
 
     const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
 
-    const geminiRes = await fetch(geminiUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [
-          {
-            parts: [
-              { text: prompt },
-              {
-                inlineData: {
-                  mimeType,
-                  data: body.imageBase64,
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 15000);
+
+    let geminiRes: Response;
+    try {
+      geminiRes = await fetch(geminiUrl, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [
+                { text: prompt },
+                {
+                  inlineData: {
+                    mimeType,
+                    data: body.imageBase64,
+                  },
                 },
-              },
-            ],
+              ],
+            },
+          ],
+          generationConfig: {
+            responseMimeType: 'application/json',
+            temperature: 0.2,
+            thinkingConfig: { thinkingBudget: 0 },
           },
-        ],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          temperature: 0.2,
-        },
-      }),
-    });
+        }),
+      });
+    } finally {
+      clearTimeout(timeoutId);
+    }
 
     if (!geminiRes.ok) {
       const errText = await geminiRes.text();
       return new Response(
-        JSON.stringify({ error: `Gemini API hatası: ${geminiRes.status}`, details: errText }),
+        JSON.stringify({ error: `Gemini API hatası (${geminiRes.status})`, details: errText }),
         { status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
       );
     }
@@ -97,11 +108,16 @@ JSON şeması:
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   } catch (err) {
+    const isAbort = err instanceof Error && err.name === 'AbortError';
     return new Response(
       JSON.stringify({
-        error: err instanceof Error ? err.message : 'Beklenmeyen bir hata oluştu.',
+        error: isAbort
+          ? 'Analiz zaman aşımına uğradı. Tekrar dene veya değerleri elle gir.'
+          : err instanceof Error
+            ? err.message
+            : 'Beklenmeyen bir hata oluştu.',
       }),
-      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      { status: isAbort ? 504 : 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
     );
   }
 });

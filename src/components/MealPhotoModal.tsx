@@ -66,33 +66,47 @@ export async function analyzeMealImage(
   imageBase64: string,
   mimeType: string,
 ): Promise<{ data?: MealEstimateResult; error?: string }> {
-  if (!isSupabaseConfigured || !supabase) {
+  const supabaseUrl = import.meta.env.VITE_SUPABASE_URL?.trim();
+  const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim();
+
+  if (!isSupabaseConfigured || !supabase || !supabaseUrl || !supabaseAnonKey) {
     return {
       error:
-        'Yapay zeka analizi için Supabase bağlantısı ve analyze-meal Edge Function kurulu olmalı. Değerleri aşağıdan manuel düzenleyip ekleyebilirsin.',
+        'Yapay zeka analizi için Supabase bağlantısı gerekli. Değerleri aşağıdan manuel girip ekleyebilirsin.',
     };
   }
 
-  try {
-    const { data, error } = await supabase.functions.invoke<MealEstimateResult & { error?: string }>(
-      'analyze-meal',
-      {
-        body: { imageBase64, mimeType },
-      },
-    );
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), 18000);
 
-    if (error) {
-      return {
-        error:
-          'analyze-meal Edge Function henüz kurulu değil veya GEMINI_API_KEY tanımlı değil. Değerleri aşağıdan elle girip ekleyebilirsin.',
-      };
+  try {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const token = sessionData.session?.access_token;
+
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      apikey: supabaseAnonKey,
+    };
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
     }
 
-    if (!data || data.error) {
+    const res = await fetch(`${supabaseUrl}/functions/v1/analyze-meal`, {
+      method: 'POST',
+      headers,
+      signal: controller.signal,
+      body: JSON.stringify({ imageBase64, mimeType }),
+    });
+
+    const data = (await res.json().catch(() => null)) as
+      | (MealEstimateResult & { error?: string })
+      | null;
+
+    if (!res.ok || !data || data.error) {
       return {
         error:
           data?.error ||
-          'Fotoğraf analiz edilemedi. Değerleri kontrol edip elle girebilirsin.',
+          'Fotoğraf analiz edilemedi (GEMINI_API_KEY tanımlı olmayabilir). Değerleri aşağıdan elle girip ekleyebilirsin.',
       };
     }
 
@@ -105,11 +119,15 @@ export async function analyzeMealImage(
         note: data.note,
       },
     };
-  } catch {
+  } catch (err) {
+    const isAbort = err instanceof Error && err.name === 'AbortError';
     return {
-      error:
-        'Edge Function servisine ulaşılamadı. Supabase üzerinde analyze-meal fonksiyonunu deploy ettiğinden emin ol.',
+      error: isAbort
+        ? 'İstek zaman aşımına uğradı (18 sn). Tekrar dene veya değerleri aşağıdan elle gir.'
+        : 'Analiz servisine ulaşılamadı. Değerleri aşağıdan elle girip ekleyebilirsin.',
     };
+  } finally {
+    window.clearTimeout(timeoutId);
   }
 }
 
