@@ -8,6 +8,7 @@ import {
   Pencil,
   Plus,
   Scale,
+  Search,
   Trash2,
   Undo2,
   Utensils,
@@ -15,7 +16,9 @@ import {
 } from 'lucide-react';
 import { useTracker } from '../context/TrackerContext';
 import type { SavedFoodPreset } from '../data';
+import { TURKISH_FOOD_DATABASE } from '../data/turkishFoodDatabase';
 import { calculateNoSugarStreak, formatShortTurkishDate } from '../utils/date';
+import { FoodSearchModal } from './FoodSearchModal';
 import {
   MealPhotoModal,
   analyzeMealImage,
@@ -68,7 +71,8 @@ export function NutritionView() {
   const [weightStartDraft, setWeightStartDraft] = useState(String(settings.weightStartKg));
   const [weightGoalDraft, setWeightGoalDraft] = useState(String(settings.weightGoalKg));
 
-  // Meal Photo AI Estimator state
+  // Meal Photo AI Estimator & Food Search state
+  const [foodSearchOpen, setFoodSearchOpen] = useState(false);
   const photoInputRef = useRef<HTMLInputElement>(null);
   const [photoModalOpen, setPhotoModalOpen] = useState(false);
   const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
@@ -396,6 +400,28 @@ export function NutritionView() {
             />
           </div>
         </div>
+
+        {/* Smart Turkish Food & Junk Food Database Search Trigger */}
+        <button
+          type="button"
+          onClick={() => setFoodSearchOpen(true)}
+          className="flex w-full items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/[0.08] px-3.5 py-3 text-left transition hover:bg-emerald-500/15 active:scale-[0.99]"
+        >
+          <div className="flex items-center gap-2.5">
+            <Search className="h-4 w-4 text-emerald-400 shrink-0" />
+            <div>
+              <p className="text-xs font-semibold text-zinc-100">
+                Yemek & Abur Cubur Ara ({TURKISH_FOOD_DATABASE.length}+)
+              </p>
+              <p className="text-[11px] text-zinc-400">
+                Porsiyon / gram seç, kalori ve proteini anında hesapla
+              </p>
+            </div>
+          </div>
+          <span className="shrink-0 rounded-lg bg-emerald-500 px-2.5 py-1 text-[11px] font-bold text-zinc-950">
+            Ara
+          </span>
+        </button>
 
         {/* Quick Protein Buttons */}
         <div>
@@ -837,6 +863,17 @@ export function NutritionView() {
           </div>
         )}
       </section>
+      <FoodSearchModal
+        open={foodSearchOpen}
+        onClose={() => setFoodSearchOpen(false)}
+        onAddEntry={async ({ name, kcal, proteinGrams, saveAsPreset }) => {
+          await addFoodEntry(selectedDate, { name, kcal, proteinGrams });
+          if (saveAsPreset) {
+            await addFoodPreset({ name, kcal, proteinGrams });
+          }
+        }}
+      />
+
       <MealPhotoModal
         open={photoModalOpen}
         previewUrl={photoPreviewUrl}
