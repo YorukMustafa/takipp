@@ -3,7 +3,9 @@ import {
   Bookmark,
   Check,
   ClipboardList,
+  Droplets,
   Flame,
+  Minus,
   Pencil,
   Plus,
   Scale,
@@ -30,6 +32,7 @@ export function NutritionView() {
     foodPresets,
     weightEntries,
     stepDays,
+    waterDays,
     settings,
     addFoodEntry,
     deleteFoodEntry,
@@ -39,6 +42,7 @@ export function NutritionView() {
     toggleNoSugarJunk,
     addWeightEntry,
     deleteWeightEntry,
+    addWater,
     updateSettings,
   } = useTracker();
 
@@ -59,6 +63,12 @@ export function NutritionView() {
   const [calTargetDraft, setCalTargetDraft] = useState(String(settings.calorieTarget));
   const [editingProteinTarget, setEditingProteinTarget] = useState(false);
   const [proteinTargetDraft, setProteinTargetDraft] = useState(String(settings.proteinTarget));
+  const [editingWaterGoal, setEditingWaterGoal] = useState(false);
+  const [waterGoalDraft, setWaterGoalDraft] = useState(String(settings.waterDailyGoalMl || 3000));
+
+  const waterMlToday = waterDays[selectedDate]?.ml ?? 0;
+  const waterGoalMl = Math.max(500, settings.waterDailyGoalMl || 3000);
+  const waterPct = Math.min(100, Math.round((waterMlToday / waterGoalMl) * 100));
 
   // Weight input & goal edit
   const [weightInput, setWeightInput] = useState('');
@@ -170,6 +180,13 @@ export function NutritionView() {
     setEditingProteinTarget(false);
   }
 
+  async function handleSaveWaterGoal(e: React.FormEvent) {
+    e.preventDefault();
+    const parsed = Math.max(500, Math.min(10000, Math.round(Number(waterGoalDraft) || 3000)));
+    await updateSettings({ waterDailyGoalMl: parsed });
+    setEditingWaterGoal(false);
+  }
+
   async function handleAddWeight(e: React.FormEvent) {
     e.preventDefault();
     const val = Number(weightInput.replace(',', '.'));
@@ -228,7 +245,105 @@ export function NutritionView() {
         </div>
       </section>
 
-      {/* 2. Daily Calorie & Protein Tracker */}
+      {/* 2. Su Takibi (Water Tracker) */}
+      <section className="rounded-2xl border border-white/[0.07] bg-[#121215] p-4 space-y-3">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Droplets className="h-4 w-4 text-emerald-500" />
+            <h3 className="text-sm font-semibold text-zinc-100">Su Takibi</h3>
+          </div>
+          {!editingWaterGoal && (
+            <button
+              type="button"
+              onClick={() => {
+                setWaterGoalDraft(String(waterGoalMl));
+                setEditingWaterGoal(true);
+              }}
+              className="flex items-center gap-1 rounded-lg border border-white/[0.07] bg-zinc-900 px-2.5 py-1 text-xs font-medium text-zinc-400 hover:text-zinc-200"
+            >
+              <Pencil className="h-3 w-3" />
+              <span>Hedef: {(waterGoalMl / 1000).toFixed(1)} L</span>
+            </button>
+          )}
+        </div>
+
+        {editingWaterGoal && (
+          <form onSubmit={handleSaveWaterGoal} className="flex items-center gap-2">
+            <input
+              type="number"
+              inputMode="numeric"
+              min="500"
+              step="250"
+              value={waterGoalDraft}
+              onChange={(e) => setWaterGoalDraft(e.target.value)}
+              placeholder="Günlük hedef (ml)"
+              autoFocus
+              className="h-9 flex-1 rounded-xl border border-emerald-500/50 bg-zinc-950 px-3 text-sm text-zinc-100 focus:outline-none"
+            />
+            <button
+              type="submit"
+              className="h-9 rounded-xl bg-emerald-500 px-3 text-xs font-semibold text-zinc-950"
+            >
+              Kaydet
+            </button>
+            <button
+              type="button"
+              onClick={() => setEditingWaterGoal(false)}
+              className="h-9 rounded-xl bg-zinc-800 px-2.5 text-xs font-medium text-zinc-300"
+            >
+              İptal
+            </button>
+          </form>
+        )}
+
+        <div className="space-y-2 rounded-xl border border-white/[0.06] bg-zinc-950/60 p-3.5">
+          <div className="flex items-baseline justify-between tabular-nums">
+            <div className="flex items-baseline gap-1.5">
+              <span className="text-2xl font-bold text-zinc-100">
+                {(waterMlToday / 1000).toFixed(2)} L
+              </span>
+              <span className="text-xs text-zinc-500">
+                / {(waterGoalMl / 1000).toFixed(1)} L ({waterMlToday} ml)
+              </span>
+            </div>
+            <span className="text-xs font-semibold text-emerald-400">%{waterPct}</span>
+          </div>
+          <div className="h-2.5 w-full overflow-hidden rounded-full bg-zinc-800/90">
+            <div
+              className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+              style={{ width: `${waterPct}%` }}
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-[auto_1fr_1fr] gap-2">
+          <button
+            type="button"
+            onClick={() => addWater(selectedDate, -250)}
+            disabled={waterMlToday === 0}
+            aria-label="250 ml azalt"
+            className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/[0.08] bg-zinc-950 text-zinc-300 hover:bg-zinc-900 active:scale-95 disabled:opacity-30"
+          >
+            <Minus className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => addWater(selectedDate, 250)}
+            className="h-10 rounded-xl border border-white/[0.08] bg-zinc-900 text-xs font-semibold text-emerald-400 tabular-nums transition hover:border-emerald-500/40 hover:bg-emerald-500/10 active:scale-95"
+          >
+            +250 ml (1 bardak)
+          </button>
+          <button
+            type="button"
+            onClick={() => addWater(selectedDate, 500)}
+            className="h-10 rounded-xl border border-white/[0.08] bg-zinc-900 text-xs font-semibold text-emerald-400 tabular-nums transition hover:border-emerald-500/40 hover:bg-emerald-500/10 active:scale-95"
+          >
+            +500 ml (1 şişe)
+          </button>
+        </div>
+      </section>
+
+      {/* 3. Daily Calorie & Protein Tracker */}
       <section className="rounded-2xl border border-white/[0.07] bg-[#121215] p-4 space-y-4">
         <div className="flex items-center gap-2">
           <Utensils className="h-4 w-4 text-emerald-500" />

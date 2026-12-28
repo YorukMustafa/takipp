@@ -18,6 +18,8 @@ export interface DailyReportInput {
   pagesReadToday: number;
   monthlyPagesTotal: number;
   stepsToday: number;
+  waterMlToday: number;
+  completedHabitNames: string[];
   activeBook: Book | undefined;
   settings: UserSettings;
 }
@@ -32,6 +34,8 @@ export function buildDailyMarkdownReport(input: DailyReportInput): string {
     pagesReadToday,
     monthlyPagesTotal,
     stepsToday,
+    waterMlToday,
+    completedHabitNames,
     activeBook,
     settings,
   } = input;
@@ -84,8 +88,13 @@ export function buildDailyMarkdownReport(input: DailyReportInput): string {
     }`,
     `- **Şeker / Abur Cubur Yok:** ${noSugar ? 'Evet' : 'Hayır'} (Seri: ${noSugarStreak} gün)`,
     `- **Yürüyüş / Adım:** ${stepsToday.toLocaleString('tr-TR')} / ${(settings.stepDailyGoal || 10000).toLocaleString('tr-TR')} adım (-${burnedStepKcal} kcal)`,
+    `- **Su:** ${(waterMlToday / 1000).toFixed(2)} / ${((settings.waterDailyGoalMl || 3000) / 1000).toFixed(1)} L (${waterMlToday} ml)`,
     `- **Okuma:** ${pagesReadToday} / ${settings.readingDailyGoal} sayfa (Aylık toplam: ${monthlyPagesTotal} sayfa)`,
   ];
+
+  if (completedHabitNames.length > 0) {
+    lines.push(`- **Kişisel Alışkanlıklar:** ${completedHabitNames.join(', ')}`);
+  }
 
   if (activeBook) {
     lines.push(

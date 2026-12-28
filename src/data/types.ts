@@ -86,6 +86,18 @@ export interface StepDayLog {
   updatedAt: string;
 }
 
+export interface WaterDayLog {
+  date: DateKey;
+  ml: number;
+  updatedAt: string;
+}
+
+export interface CustomHabit {
+  id: string;
+  name: string;
+  createdAt: string;
+}
+
 export interface Book {
   id: string;
   title: string;
@@ -105,6 +117,7 @@ export interface UserSettings {
   heightCm?: number;
   readingDailyGoal: number;
   stepDailyGoal: number;
+  waterDailyGoalMl: number;
   onboardingCompleted?: boolean;
 }
 
@@ -116,6 +129,9 @@ export interface TrackerSnapshot {
   weightEntries: WeightEntry[];
   readingDays: Record<DateKey, ReadingDayLog>;
   stepDays: Record<DateKey, StepDayLog>;
+  waterDays: Record<DateKey, WaterDayLog>;
+  customHabits: CustomHabit[];
+  habitLogs: Record<DateKey, string[]>;
   books: Book[];
   settings: UserSettings;
 }
@@ -128,6 +144,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   heightCm: 175,
   readingDailyGoal: 20,
   stepDailyGoal: 10000,
+  waterDailyGoalMl: 3000,
 };
 
 /**
@@ -144,6 +161,8 @@ export function hasExistingUserData(snapshot: Partial<TrackerSnapshot>): boolean
   if (snapshot.nutritionDays && Object.keys(snapshot.nutritionDays).length > 0) return true;
   if (snapshot.readingDays && Object.keys(snapshot.readingDays).length > 0) return true;
   if (snapshot.stepDays && Object.keys(snapshot.stepDays).length > 0) return true;
+  if (snapshot.waterDays && Object.keys(snapshot.waterDays).length > 0) return true;
+  if (Array.isArray(snapshot.customHabits) && snapshot.customHabits.length > 0) return true;
   return false;
 }
 

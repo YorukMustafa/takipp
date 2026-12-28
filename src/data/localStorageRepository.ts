@@ -3,6 +3,7 @@ import {
   DEFAULT_SETTINGS,
   hasExistingUserData,
   type Book,
+  type CustomHabit,
   type DateKey,
   type NutritionDayLog,
   type ReadingDayLog,
@@ -10,6 +11,7 @@ import {
   type StepDayLog,
   type TrackerSnapshot,
   type UserSettings,
+  type WaterDayLog,
   type WeightEntry,
   type WorkoutDay,
   type WorkoutSession,
@@ -50,6 +52,9 @@ export class LocalStorageRepository implements DataRepository {
     const weightEntries = readJson<WeightEntry[]>(this.key('weightEntries'), []);
     const readingDays = readJson<Record<DateKey, ReadingDayLog>>(this.key('readingDays'), {});
     const stepDays = readJson<Record<DateKey, StepDayLog>>(this.key('stepDays'), {});
+    const waterDays = readJson<Record<DateKey, WaterDayLog>>(this.key('waterDays'), {});
+    const customHabits = readJson<CustomHabit[]>(this.key('customHabits'), []);
+    const habitLogs = readJson<Record<DateKey, string[]>>(this.key('habitLogs'), {});
     const books = readJson<Book[]>(this.key('books'), []);
     const savedSettings = readJson<Partial<UserSettings>>(this.key('settings'), {});
 
@@ -61,6 +66,9 @@ export class LocalStorageRepository implements DataRepository {
       weightEntries: Array.isArray(weightEntries) ? weightEntries : [],
       readingDays: readingDays && typeof readingDays === 'object' ? readingDays : {},
       stepDays: stepDays && typeof stepDays === 'object' ? stepDays : {},
+      waterDays: waterDays && typeof waterDays === 'object' ? waterDays : {},
+      customHabits: Array.isArray(customHabits) ? customHabits : [],
+      habitLogs: habitLogs && typeof habitLogs === 'object' ? habitLogs : {},
       books: Array.isArray(books) ? books : [],
       settings: { ...DEFAULT_SETTINGS, ...savedSettings },
     };
@@ -139,6 +147,22 @@ export class LocalStorageRepository implements DataRepository {
     writeJson(this.key('stepDays'), days);
   }
 
+  async saveWaterDay(log: WaterDayLog): Promise<void> {
+    const days = readJson<Record<DateKey, WaterDayLog>>(this.key('waterDays'), {});
+    days[log.date] = log;
+    writeJson(this.key('waterDays'), days);
+  }
+
+  async saveCustomHabits(habits: CustomHabit[]): Promise<void> {
+    writeJson(this.key('customHabits'), habits);
+  }
+
+  async saveHabitLog(date: DateKey, completedHabitIds: string[]): Promise<void> {
+    const logs = readJson<Record<DateKey, string[]>>(this.key('habitLogs'), {});
+    logs[date] = completedHabitIds;
+    writeJson(this.key('habitLogs'), logs);
+  }
+
   async saveBooks(books: Book[]): Promise<void> {
     writeJson(this.key('books'), books);
   }
@@ -165,6 +189,15 @@ export class LocalStorageRepository implements DataRepository {
         incoming.stepDays && typeof incoming.stepDays === 'object'
           ? incoming.stepDays
           : {},
+      waterDays:
+        incoming.waterDays && typeof incoming.waterDays === 'object'
+          ? incoming.waterDays
+          : {},
+      customHabits: Array.isArray(incoming.customHabits) ? incoming.customHabits : [],
+      habitLogs:
+        incoming.habitLogs && typeof incoming.habitLogs === 'object'
+          ? incoming.habitLogs
+          : {},
       books: Array.isArray(incoming.books) ? incoming.books : [],
       settings: { ...DEFAULT_SETTINGS, ...(incoming.settings ?? {}) },
     };
@@ -180,6 +213,9 @@ export class LocalStorageRepository implements DataRepository {
     writeJson(this.key('weightEntries'), next.weightEntries);
     writeJson(this.key('readingDays'), next.readingDays);
     writeJson(this.key('stepDays'), next.stepDays);
+    writeJson(this.key('waterDays'), next.waterDays);
+    writeJson(this.key('customHabits'), next.customHabits);
+    writeJson(this.key('habitLogs'), next.habitLogs);
     writeJson(this.key('books'), next.books);
     writeJson(this.key('settings'), next.settings);
 

@@ -5,6 +5,7 @@ import {
   dataRepository,
   hasExistingUserData,
   type Book,
+  type CustomHabit,
   type DateKey,
   type ExerciseTemplate,
   type FoodEntry,
@@ -16,6 +17,7 @@ import {
   type StepDayLog,
   type TrackerSnapshot,
   type UserSettings,
+  type WaterDayLog,
   type WeightEntry,
   type WorkoutDay,
   type WorkoutSession,
@@ -46,6 +48,9 @@ interface TrackerContextValue {
   weightEntries: WeightEntry[];
   readingDays: Record<DateKey, ReadingDayLog>;
   stepDays: Record<DateKey, StepDayLog>;
+  waterDays: Record<DateKey, WaterDayLog>;
+  customHabits: CustomHabit[];
+  habitLogs: Record<DateKey, string[]>;
   books: Book[];
   settings: UserSettings;
 
@@ -87,10 +92,15 @@ interface TrackerContextValue {
   addWeightEntry: (date: DateKey, weightKg: number) => Promise<void>;
   deleteWeightEntry: (entryId: string) => Promise<void>;
 
-  // Reading, Steps & Books
+  // Reading, Steps, Water, Habits & Books
   setReadingPages: (date: DateKey, pages: number, syncActiveBook?: boolean) => Promise<void>;
   setSteps: (date: DateKey, steps: number) => Promise<void>;
   addSteps: (date: DateKey, delta: number) => Promise<void>;
+  setWaterMl: (date: DateKey, ml: number) => Promise<void>;
+  addWater: (date: DateKey, deltaMl: number) => Promise<void>;
+  addCustomHabit: (name: string) => Promise<void>;
+  deleteCustomHabit: (habitId: string) => Promise<void>;
+  toggleCustomHabit: (date: DateKey, habitId: string) => Promise<void>;
   addBook: (input: { title: string; totalPages: number; currentPage?: number; setAsActive?: boolean }) => Promise<void>;
   setActiveBook: (bookId: string) => Promise<void>;
   updateBookCurrentPage: (bookId: string, newPage: number, syncDate?: DateKey) => Promise<void>;
@@ -149,6 +159,9 @@ const EMPTY_SNAPSHOT: TrackerSnapshot = {
   weightEntries: [],
   readingDays: {},
   stepDays: {},
+  waterDays: {},
+  customHabits: [],
+  habitLogs: {},
   books: [],
   settings: DEFAULT_SETTINGS,
 };
@@ -879,6 +892,85 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
     [markLocalDirty],
   );
 
+  const setWaterMl = useCallback(
+    async (date: DateKey, ml: number) => {
+      const clean = Math.max(0, Math.round(ml || 0));
+      const log: WaterDayLog = {
+        date,
+        ml: clean,
+        updatedAt: new Date().toISOString(),
+      };
+      setSnapshot((prev) => ({
+        ...prev,
+        waterDays: { ...prev.waterDays, [date]: log },
+      }));
+      await dataRepository.saveWaterDay(log);
+      markLocalDirty();
+    },
+    [markLocalDirty],
+  );
+
+  const addWater = useCallback(
+    async (date: DateKey, deltaMl: number) => {
+      const prevMl = snapshotRef.current.waterDays[date]?.ml ?? 0;
+      const next = Math.max(0, Math.round(prevMl + deltaMl));
+      const log: WaterDayLog = {
+        date,
+        ml: next,
+        updatedAt: new Date().toISOString(),
+      };
+      setSnapshot((prev) => ({
+        ...prev,
+        waterDays: { ...prev.waterDays, [date]: log },
+      }));
+      await dataRepository.saveWaterDay(log);
+      markLocalDirty();
+    },
+    [markLocalDirty],
+  );
+
+  const addCustomHabit = useCallback(
+    async (name: string) => {
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      const habit: CustomHabit = {
+        id: createId('hab'),
+        name: trimmed,
+        createdAt: new Date().toISOString(),
+      };
+      const nextHabits = [...snapshotRef.current.customHabits, habit];
+      setSnapshot((prev) => ({ ...prev, customHabits: nextHabits }));
+      await dataRepository.saveCustomHabits(nextHabits);
+      markLocalDirty();
+    },
+    [markLocalDirty],
+  );
+
+  const deleteCustomHabit = useCallback(
+    async (habitId: string) => {
+      const nextHabits = snapshotRef.current.customHabits.filter((h) => h.id !== habitId);
+      setSnapshot((prev) => ({ ...prev, customHabits: nextHabits }));
+      await dataRepository.saveCustomHabits(nextHabits);
+      markLocalDirty();
+    },
+    [markLocalDirty],
+  );
+
+  const toggleCustomHabit = useCallback(
+    async (date: DateKey, habitId: string) => {
+      const current = snapshotRef.current.habitLogs[date] ?? [];
+      const exists = current.includes(habitId);
+      const nextIds = exists ? current.filter((id) => id !== habitId) : [...current, habitId];
+      setSnapshot((prev) => ({
+        ...prev,
+        habitLogs: { ...prev.habitLogs, [date]: nextIds },
+      }));
+      await dataRepository.saveHabitLog(date, nextIds);
+      markLocalDirty();
+    },
+    [markLocalDirty],
+  );
+
   const completeOnboarding = useCallback(
     async (input: {
       calorieTarget: number;
@@ -1189,6 +1281,9 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       weightEntries: snapshot.weightEntries,
       readingDays: snapshot.readingDays,
       stepDays: snapshot.stepDays,
+      waterDays: snapshot.waterDays,
+      customHabits: snapshot.customHabits,
+      habitLogs: snapshot.habitLogs,
       books: snapshot.books,
       settings: snapshot.settings,
       addWorkoutDay,
@@ -1212,6 +1307,11 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       setReadingPages,
       setSteps,
       addSteps,
+      setWaterMl,
+      addWater,
+      addCustomHabit,
+      deleteCustomHabit,
+      toggleCustomHabit,
       addBook,
       setActiveBook,
       updateBookCurrentPage,
@@ -1267,6 +1367,11 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       setReadingPages,
       setSteps,
       addSteps,
+      setWaterMl,
+      addWater,
+      addCustomHabit,
+      deleteCustomHabit,
+      toggleCustomHabit,
       addBook,
       setActiveBook,
       updateBookCurrentPage,

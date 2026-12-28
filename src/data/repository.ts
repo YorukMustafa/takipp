@@ -1,11 +1,14 @@
 import type {
   Book,
+  CustomHabit,
+  DateKey,
   NutritionDayLog,
   ReadingDayLog,
   SavedFoodPreset,
   StepDayLog,
   TrackerSnapshot,
   UserSettings,
+  WaterDayLog,
   WeightEntry,
   WorkoutDay,
   WorkoutSession,
@@ -28,6 +31,9 @@ export interface DataRepository {
   deleteWeightEntry(entryId: string): Promise<void>;
   saveReadingDay(log: ReadingDayLog): Promise<void>;
   saveStepDay(log: StepDayLog): Promise<void>;
+  saveWaterDay(log: WaterDayLog): Promise<void>;
+  saveCustomHabits(habits: CustomHabit[]): Promise<void>;
+  saveHabitLog(date: DateKey, completedHabitIds: string[]): Promise<void>;
   saveBooks(books: Book[]): Promise<void>;
   saveSettings(settings: UserSettings): Promise<void>;
   replaceSnapshot(snapshot: Partial<TrackerSnapshot>): Promise<TrackerSnapshot>;

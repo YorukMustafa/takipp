@@ -91,6 +91,28 @@ export function calculateNoSugarStreak(
   return streak;
 }
 
+export function calculateHabitStreak(
+  habitLogs: Record<DateKey, string[]>,
+  habitId: string,
+  anchorDate: DateKey,
+): number {
+  let cursor = anchorDate;
+  if (!habitLogs[cursor]?.includes(habitId)) {
+    const yesterday = shiftDateKey(anchorDate, -1);
+    if (!habitLogs[yesterday]?.includes(habitId)) {
+      return 0;
+    }
+    cursor = yesterday;
+  }
+
+  let streak = 0;
+  while (habitLogs[cursor]?.includes(habitId)) {
+    streak += 1;
+    cursor = shiftDateKey(cursor, -1);
+  }
+  return streak;
+}
+
 export function createId(prefix: string): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return `${prefix}_${crypto.randomUUID().slice(0, 8)}`;

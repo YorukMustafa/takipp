@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Copy,
   Download,
+  Droplets,
   Dumbbell,
   Eye,
   EyeOff,
@@ -22,8 +23,10 @@ import {
   getMonthPrefix,
 } from '../utils/date';
 import { buildDailyMarkdownReport } from '../utils/markdown';
+import { AnalyticsCard } from './AnalyticsCard';
 import type { TabId } from './BottomNav';
 import { CloudSyncCard } from './CloudSyncCard';
+import { CustomHabitsCard } from './CustomHabitsCard';
 import { ProgressRing } from './ProgressRing';
 import { StepCounterModal } from './StepCounterModal';
 import { WeeklyActivityStrip } from './WeeklyActivityStrip';
@@ -40,9 +43,13 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
     weightEntries,
     readingDays,
     stepDays,
+    waterDays,
+    customHabits,
+    habitLogs,
     books,
     settings,
     toggleNoSugarJunk,
+    addWater,
     exportBackup,
     importBackup,
   } = useTracker();
@@ -107,6 +114,12 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
     .reduce((sum, r) => sum + r.pages, 0);
 
   const activeBook = books.find((b) => b.isActive && b.status === 'reading');
+  const waterMlToday = waterDays[selectedDate]?.ml ?? 0;
+  const waterGoalMl = Math.max(500, settings.waterDailyGoalMl || 3000);
+  const waterPct = Math.min(100, Math.round((waterMlToday / waterGoalMl) * 100));
+  const completedHabitNames = customHabits
+    .filter((h) => (habitLogs[selectedDate] ?? []).includes(h.id))
+    .map((h) => h.name);
 
   const markdownReport = buildDailyMarkdownReport({
     date: selectedDate,
@@ -117,6 +130,8 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
     pagesReadToday,
     monthlyPagesTotal,
     stepsToday,
+    waterMlToday,
+    completedHabitNames,
     activeBook,
     settings,
   });
@@ -395,6 +410,44 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
         </div>
       </div>
 
+      {/* Water Quick Card */}
+      <section className="rounded-2xl border border-white/[0.07] bg-[#121215] p-4 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Droplets className="h-4 w-4 text-emerald-500" />
+            <span className="text-xs font-medium text-zinc-400">Su Takibi</span>
+            <span className="text-xs font-bold text-zinc-100 tabular-nums">
+              {(waterMlToday / 1000).toFixed(2)} / {(waterGoalMl / 1000).toFixed(1)} L
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => addWater(selectedDate, 250)}
+              className="rounded-lg border border-white/[0.08] bg-zinc-900 px-2 py-1 text-[11px] font-semibold text-emerald-400 tabular-nums transition hover:border-emerald-500/40 active:scale-95"
+            >
+              +250ml
+            </button>
+            <button
+              type="button"
+              onClick={() => addWater(selectedDate, 500)}
+              className="rounded-lg border border-white/[0.08] bg-zinc-900 px-2 py-1 text-[11px] font-semibold text-emerald-400 tabular-nums transition hover:border-emerald-500/40 active:scale-95"
+            >
+              +500ml
+            </button>
+          </div>
+        </div>
+        <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-800/90">
+          <div
+            className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+            style={{ width: `${waterPct}%` }}
+          />
+        </div>
+      </section>
+
+      {/* Custom Habits Card */}
+      <CustomHabitsCard />
+
       {/* Weight & Reading Compact Cards */}
       <div className="grid grid-cols-1 gap-3.5">
         {/* Weight Card */}
@@ -480,6 +533,9 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
           )}
         </button>
       </div>
+
+      {/* Weekly Analysis & Monthly Heatmap */}
+      <AnalyticsCard />
 
       {/* Cloud Sync / Account Card */}
       <CloudSyncCard />
