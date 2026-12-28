@@ -1,9 +1,9 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  DEFAULT_FOOD_PRESETS,
   DEFAULT_SETTINGS,
   DEFAULT_WORKOUT_DAYS,
   dataRepository,
+  hasExistingUserData,
   type Book,
   type DateKey,
   type ExerciseTemplate,
@@ -13,6 +13,7 @@ import {
   type NutritionDayLog,
   type ReadingDayLog,
   type SavedFoodPreset,
+  type StepDayLog,
   type TrackerSnapshot,
   type UserSettings,
   type WeightEntry,
@@ -44,6 +45,7 @@ interface TrackerContextValue {
   foodPresets: SavedFoodPreset[];
   weightEntries: WeightEntry[];
   readingDays: Record<DateKey, ReadingDayLog>;
+  stepDays: Record<DateKey, StepDayLog>;
   books: Book[];
   settings: UserSettings;
 
@@ -85,14 +87,26 @@ interface TrackerContextValue {
   addWeightEntry: (date: DateKey, weightKg: number) => Promise<void>;
   deleteWeightEntry: (entryId: string) => Promise<void>;
 
-  // Reading & Books
+  // Reading, Steps & Books
   setReadingPages: (date: DateKey, pages: number, syncActiveBook?: boolean) => Promise<void>;
+  setSteps: (date: DateKey, steps: number) => Promise<void>;
+  addSteps: (date: DateKey, delta: number) => Promise<void>;
   addBook: (input: { title: string; totalPages: number; currentPage?: number; setAsActive?: boolean }) => Promise<void>;
   setActiveBook: (bookId: string) => Promise<void>;
   updateBookCurrentPage: (bookId: string, newPage: number, syncDate?: DateKey) => Promise<void>;
   markBookCompleted: (bookId: string, syncDate?: DateKey) => Promise<void>;
   reopenBook: (bookId: string) => Promise<void>;
   deleteBook: (bookId: string) => Promise<void>;
+
+  // Onboarding
+  needsOnboarding: boolean;
+  completeOnboarding: (input: {
+    calorieTarget: number;
+    proteinTarget: number;
+    currentWeightKg: number;
+    targetWeightKg: number;
+    usePplppTemplate: boolean;
+  }) => Promise<void>;
 
   // Settings & backup
   updateSettings: (patch: Partial<UserSettings>) => Promise<void>;
@@ -101,6 +115,7 @@ interface TrackerContextValue {
 
   // Cloud Sync & Auth (Supabase)
   authReady: boolean;
+  passwordRecoveryMode: boolean;
   guestMode: boolean;
   enterGuestMode: () => void;
   exitGuestMode: () => void;
@@ -116,6 +131,9 @@ interface TrackerContextValue {
     password: string,
     displayName?: string,
   ) => Promise<{ error: string | null; needsEmailConfirm?: boolean }>;
+  resetPasswordForEmail: (email: string) => Promise<string | null>;
+  updatePassword: (newPassword: string) => Promise<string | null>;
+  cancelPasswordRecovery: () => void;
   signOut: () => Promise<void>;
   syncNow: () => Promise<void>;
 }
@@ -123,18 +141,20 @@ interface TrackerContextValue {
 const TrackerContext = createContext<TrackerContextValue | null>(null);
 
 const EMPTY_SNAPSHOT: TrackerSnapshot = {
-  workoutDays: DEFAULT_WORKOUT_DAYS,
+  workoutDays: [],
   workoutSessions: [],
   nutritionDays: {},
-  foodPresets: DEFAULT_FOOD_PRESETS,
+  foodPresets: [],
   weightEntries: [],
   readingDays: {},
+  stepDays: {},
   books: [],
   settings: DEFAULT_SETTINGS,
 };
 
 export function TrackerProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
+  const [remoteChecked, setRemoteChecked] = useState(false);
   const [selectedDate, setSelectedDate] = useState<DateKey>(() => toDateKey());
   const [snapshot, setSnapshot] = useState<TrackerSnapshot>(EMPTY_SNAPSHOT);
   const snapshotRef = useRef<TrackerSnapshot>(EMPTY_SNAPSHOT);
@@ -142,6 +162,7 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
 
   // Cloud sync & auth state
   const [authReady, setAuthReady] = useState(!isSupabaseConfigured);
+  const [passwordRecoveryMode, setPasswordRecoveryMode] = useState(false);
   const [guestMode, setGuestMode] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem('takipp:v1:guestMode') === '1';
@@ -181,26 +202,12 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
     dataRepository.setScope(scopeId);
     setLastSyncedAt(readSyncMeta(scopeId).lastSyncedAt);
     setLoading(true);
+    setRemoteChecked(!syncUser);
     dataRepository
       .loadSnapshot()
-      .then(async (data) => {
-        if (!active) return;
-        let nextData = data;
-        if (!Array.isArray(data.workoutDays) || data.workoutDays.length === 0) {
-          const seededDays = DEFAULT_WORKOUT_DAYS.map((d) => ({
-            ...d,
-            exercises: d.exercises.map((e) => ({ ...e })),
-          }));
-          nextData = { ...nextData, workoutDays: seededDays };
-          await dataRepository.saveWorkoutDays(seededDays);
-        }
-        if (!Array.isArray(data.foodPresets) || data.foodPresets.length === 0) {
-          const seededPresets = DEFAULT_FOOD_PRESETS.map((p) => ({ ...p }));
-          nextData = { ...nextData, foodPresets: seededPresets };
-          await dataRepository.saveFoodPresets(seededPresets);
-        }
+      .then((data) => {
         if (active) {
-          setSnapshot(nextData);
+          setSnapshot(data);
         }
       })
       .finally(() => {
@@ -834,6 +841,93 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
     [snapshot.settings, markLocalDirty],
   );
 
+  const setSteps = useCallback(
+    async (date: DateKey, steps: number) => {
+      const clean = Math.max(0, Math.round(steps || 0));
+      const log: StepDayLog = {
+        date,
+        steps: clean,
+        updatedAt: new Date().toISOString(),
+      };
+      setSnapshot((prev) => ({
+        ...prev,
+        stepDays: { ...prev.stepDays, [date]: log },
+      }));
+      await dataRepository.saveStepDay(log);
+      markLocalDirty();
+    },
+    [markLocalDirty],
+  );
+
+  const addSteps = useCallback(
+    async (date: DateKey, delta: number) => {
+      const prevSteps = snapshotRef.current.stepDays[date]?.steps ?? 0;
+      const next = Math.max(0, Math.round(prevSteps + delta));
+      const log: StepDayLog = {
+        date,
+        steps: next,
+        updatedAt: new Date().toISOString(),
+      };
+      setSnapshot((prev) => ({
+        ...prev,
+        stepDays: { ...prev.stepDays, [date]: log },
+      }));
+      await dataRepository.saveStepDay(log);
+      markLocalDirty();
+    },
+    [markLocalDirty],
+  );
+
+  const completeOnboarding = useCallback(
+    async (input: {
+      calorieTarget: number;
+      proteinTarget: number;
+      currentWeightKg: number;
+      targetWeightKg: number;
+      usePplppTemplate: boolean;
+    }) => {
+      const todayKey = toDateKey();
+      const startKg = Math.round(input.currentWeightKg * 10) / 10;
+      const goalKg = Math.round(input.targetWeightKg * 10) / 10;
+
+      const initialWeight: WeightEntry = {
+        id: createId('wt'),
+        date: todayKey,
+        weightKg: startKg,
+        createdAt: new Date().toISOString(),
+      };
+
+      const nextWorkoutDays = input.usePplppTemplate
+        ? DEFAULT_WORKOUT_DAYS.map((d) => ({
+            ...d,
+            exercises: d.exercises.map((e) => ({ ...e })),
+          }))
+        : [];
+
+      const nextSettings: UserSettings = {
+        ...DEFAULT_SETTINGS,
+        calorieTarget: Math.max(1000, Math.round(input.calorieTarget)),
+        proteinTarget: Math.max(40, Math.round(input.proteinTarget)),
+        weightStartKg: startKg,
+        weightGoalKg: goalKg === startKg ? Math.round((startKg + 5) * 10) / 10 : goalKg,
+        readingDailyGoal: 20,
+        stepDailyGoal: 10000,
+        onboardingCompleted: true,
+      };
+
+      const nextSnapshot = await dataRepository.replaceSnapshot({
+        ...snapshotRef.current,
+        workoutDays: nextWorkoutDays,
+        weightEntries: [initialWeight],
+        settings: nextSettings,
+      });
+
+      setSnapshot(nextSnapshot);
+      markLocalDirty();
+    },
+    [markLocalDirty],
+  );
+
   const exportBackup = useCallback(async () => dataRepository.exportAll(), []);
 
   const importBackup = useCallback(async (rawJson: string) => {
@@ -844,9 +938,13 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
 
   // --- Supabase Offline-First Cloud Sync ---
   const pullOrSeedRemote = useCallback(async (userId: string) => {
-    if (!supabase) return;
+    if (!supabase) {
+      setRemoteChecked(true);
+      return;
+    }
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       setSyncStatus('offline');
+      setRemoteChecked(true);
       return;
     }
 
@@ -871,12 +969,15 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
         writeSyncMeta({ lastSyncedAt: remote.updated_at, pendingPush: false }, userId);
         setLastSyncedAt(remote.updated_at);
         setSyncStatus('synced');
-      } else {
-        // First-time cloud sync: seed remote with current local data
+      } else if (hasExistingUserData(snapshotRef.current)) {
+        // Existing local data found: push it to cloud without showing onboarding
         const pushedAt = await pushRemoteSnapshot(userId, snapshotRef.current);
         writeSyncMeta({ lastSyncedAt: pushedAt, pendingPush: false }, userId);
         setLastSyncedAt(pushedAt);
         setSyncStatus('synced');
+      } else {
+        // Brand-new account with zero local & zero remote data -> allow OnboardingWizard
+        setSyncStatus('idle');
       }
     } catch (err) {
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -885,6 +986,8 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
         setSyncStatus('error');
         setSyncError(err instanceof Error ? err.message : 'Eşitleme hatası');
       }
+    } finally {
+      setRemoteChecked(true);
     }
   }, []);
 
@@ -922,8 +1025,11 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
         if (active) setAuthReady(true);
       });
 
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
       if (!active) return;
+      if (event === 'PASSWORD_RECOVERY') {
+        setPasswordRecoveryMode(true);
+      }
       const user = session?.user;
       if (user) {
         window.localStorage.removeItem('takipp:v1:guestMode');
@@ -1025,11 +1131,32 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
     [],
   );
 
+  const resetPasswordForEmail = useCallback(async (email: string): Promise<string | null> => {
+    if (!supabase) return 'Supabase yapılandırılmamış.';
+    const { error } = await supabase.auth.resetPasswordForEmail(email, {
+      redirectTo: `${window.location.origin}/takipp/`,
+    });
+    return error ? error.message : null;
+  }, []);
+
+  const updatePassword = useCallback(async (newPassword: string): Promise<string | null> => {
+    if (!supabase) return 'Supabase yapılandırılmamış.';
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    if (error) return error.message;
+    setPasswordRecoveryMode(false);
+    return null;
+  }, []);
+
+  const cancelPasswordRecovery = useCallback(() => {
+    setPasswordRecoveryMode(false);
+  }, []);
+
   const signOut = useCallback(async () => {
     if (!supabase) return;
     await supabase.auth.signOut();
     window.localStorage.removeItem('takipp:v1:guestMode');
     setGuestMode(false);
+    setPasswordRecoveryMode(false);
     setSyncUser(null);
     setSyncStatus('idle');
     setSyncError(null);
@@ -1039,6 +1166,13 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
     if (!syncUser) return;
     await pullOrSeedRemote(syncUser.id);
   }, [syncUser, pullOrSeedRemote]);
+
+  const needsOnboarding =
+    authReady &&
+    !loading &&
+    remoteChecked &&
+    !snapshot.settings.onboardingCompleted &&
+    !hasExistingUserData(snapshot);
 
   const value = useMemo<TrackerContextValue>(
     () => ({
@@ -1051,6 +1185,7 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       foodPresets: snapshot.foodPresets,
       weightEntries: snapshot.weightEntries,
       readingDays: snapshot.readingDays,
+      stepDays: snapshot.stepDays,
       books: snapshot.books,
       settings: snapshot.settings,
       addWorkoutDay,
@@ -1072,16 +1207,21 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       addWeightEntry,
       deleteWeightEntry,
       setReadingPages,
+      setSteps,
+      addSteps,
       addBook,
       setActiveBook,
       updateBookCurrentPage,
       markBookCompleted,
       reopenBook,
       deleteBook,
+      needsOnboarding,
+      completeOnboarding,
       updateSettings,
       exportBackup,
       importBackup,
       authReady,
+      passwordRecoveryMode,
       guestMode,
       enterGuestMode,
       exitGuestMode,
@@ -1093,6 +1233,9 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       syncError,
       signInWithEmail,
       signUpWithEmail,
+      resetPasswordForEmail,
+      updatePassword,
+      cancelPasswordRecovery,
       signOut,
       syncNow,
     }),
@@ -1119,16 +1262,21 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       addWeightEntry,
       deleteWeightEntry,
       setReadingPages,
+      setSteps,
+      addSteps,
       addBook,
       setActiveBook,
       updateBookCurrentPage,
       markBookCompleted,
       reopenBook,
       deleteBook,
+      needsOnboarding,
+      completeOnboarding,
       updateSettings,
       exportBackup,
       importBackup,
       authReady,
+      passwordRecoveryMode,
       guestMode,
       enterGuestMode,
       exitGuestMode,
@@ -1138,6 +1286,9 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       syncError,
       signInWithEmail,
       signUpWithEmail,
+      resetPasswordForEmail,
+      updatePassword,
+      cancelPasswordRecovery,
       signOut,
       syncNow,
     ],

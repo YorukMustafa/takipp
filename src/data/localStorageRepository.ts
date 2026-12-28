@@ -1,13 +1,13 @@
 import type { DataRepository } from './repository';
 import {
-  DEFAULT_FOOD_PRESETS,
   DEFAULT_SETTINGS,
-  DEFAULT_WORKOUT_DAYS,
+  hasExistingUserData,
   type Book,
   type DateKey,
   type NutritionDayLog,
   type ReadingDayLog,
   type SavedFoodPreset,
+  type StepDayLog,
   type TrackerSnapshot,
   type UserSettings,
   type WeightEntry,
@@ -43,38 +43,35 @@ export class LocalStorageRepository implements DataRepository {
   }
 
   async loadSnapshot(): Promise<TrackerSnapshot> {
-    let workoutDays = readJson<WorkoutDay[]>(this.key('workoutDays'), []);
+    const workoutDays = readJson<WorkoutDay[]>(this.key('workoutDays'), []);
     const workoutSessions = readJson<WorkoutSession[]>(this.key('workoutSessions'), []);
     const nutritionDays = readJson<Record<DateKey, NutritionDayLog>>(this.key('nutritionDays'), {});
-    let foodPresets = readJson<SavedFoodPreset[]>(this.key('foodPresets'), []);
+    const foodPresets = readJson<SavedFoodPreset[]>(this.key('foodPresets'), []);
     const weightEntries = readJson<WeightEntry[]>(this.key('weightEntries'), []);
     const readingDays = readJson<Record<DateKey, ReadingDayLog>>(this.key('readingDays'), {});
+    const stepDays = readJson<Record<DateKey, StepDayLog>>(this.key('stepDays'), {});
     const books = readJson<Book[]>(this.key('books'), []);
     const savedSettings = readJson<Partial<UserSettings>>(this.key('settings'), {});
 
-    if (!Array.isArray(workoutDays) || workoutDays.length === 0) {
-      workoutDays = DEFAULT_WORKOUT_DAYS.map((d) => ({
-        ...d,
-        exercises: d.exercises.map((e) => ({ ...e })),
-      }));
-      writeJson(this.key('workoutDays'), workoutDays);
-    }
-
-    if (!Array.isArray(foodPresets) || foodPresets.length === 0) {
-      foodPresets = DEFAULT_FOOD_PRESETS.map((p) => ({ ...p }));
-      writeJson(this.key('foodPresets'), foodPresets);
-    }
-
-    return {
-      workoutDays,
-      workoutSessions,
-      nutritionDays,
-      foodPresets,
-      weightEntries,
-      readingDays,
-      books,
+    const rawSnapshot: TrackerSnapshot = {
+      workoutDays: Array.isArray(workoutDays) ? workoutDays : [],
+      workoutSessions: Array.isArray(workoutSessions) ? workoutSessions : [],
+      nutritionDays: nutritionDays && typeof nutritionDays === 'object' ? nutritionDays : {},
+      foodPresets: Array.isArray(foodPresets) ? foodPresets : [],
+      weightEntries: Array.isArray(weightEntries) ? weightEntries : [],
+      readingDays: readingDays && typeof readingDays === 'object' ? readingDays : {},
+      stepDays: stepDays && typeof stepDays === 'object' ? stepDays : {},
+      books: Array.isArray(books) ? books : [],
       settings: { ...DEFAULT_SETTINGS, ...savedSettings },
     };
+
+    // Preserve onboardingCompleted=true automatically for any existing local data
+    if (!rawSnapshot.settings.onboardingCompleted && hasExistingUserData(rawSnapshot)) {
+      rawSnapshot.settings = { ...rawSnapshot.settings, onboardingCompleted: true };
+      writeJson(this.key('settings'), rawSnapshot.settings);
+    }
+
+    return rawSnapshot;
   }
 
   async saveWorkoutDays(days: WorkoutDay[]): Promise<void> {
@@ -136,6 +133,12 @@ export class LocalStorageRepository implements DataRepository {
     writeJson(this.key('readingDays'), days);
   }
 
+  async saveStepDay(log: StepDayLog): Promise<void> {
+    const days = readJson<Record<DateKey, StepDayLog>>(this.key('stepDays'), {});
+    days[log.date] = log;
+    writeJson(this.key('stepDays'), days);
+  }
+
   async saveBooks(books: Book[]): Promise<void> {
     writeJson(this.key('books'), books);
   }
@@ -146,30 +149,29 @@ export class LocalStorageRepository implements DataRepository {
 
   async replaceSnapshot(incoming: Partial<TrackerSnapshot>): Promise<TrackerSnapshot> {
     const next: TrackerSnapshot = {
-      workoutDays:
-        Array.isArray(incoming.workoutDays) && incoming.workoutDays.length > 0
-          ? incoming.workoutDays
-          : DEFAULT_WORKOUT_DAYS.map((d) => ({
-              ...d,
-              exercises: d.exercises.map((e) => ({ ...e })),
-            })),
+      workoutDays: Array.isArray(incoming.workoutDays) ? incoming.workoutDays : [],
       workoutSessions: Array.isArray(incoming.workoutSessions) ? incoming.workoutSessions : [],
       nutritionDays:
         incoming.nutritionDays && typeof incoming.nutritionDays === 'object'
           ? incoming.nutritionDays
           : {},
-      foodPresets:
-        Array.isArray(incoming.foodPresets) && incoming.foodPresets.length > 0
-          ? incoming.foodPresets
-          : DEFAULT_FOOD_PRESETS.map((p) => ({ ...p })),
+      foodPresets: Array.isArray(incoming.foodPresets) ? incoming.foodPresets : [],
       weightEntries: Array.isArray(incoming.weightEntries) ? incoming.weightEntries : [],
       readingDays:
         incoming.readingDays && typeof incoming.readingDays === 'object'
           ? incoming.readingDays
           : {},
+      stepDays:
+        incoming.stepDays && typeof incoming.stepDays === 'object'
+          ? incoming.stepDays
+          : {},
       books: Array.isArray(incoming.books) ? incoming.books : [],
       settings: { ...DEFAULT_SETTINGS, ...(incoming.settings ?? {}) },
     };
+
+    if (!next.settings.onboardingCompleted && hasExistingUserData(next)) {
+      next.settings = { ...next.settings, onboardingCompleted: true };
+    }
 
     writeJson(this.key('workoutDays'), next.workoutDays);
     writeJson(this.key('workoutSessions'), next.workoutSessions);
@@ -177,6 +179,7 @@ export class LocalStorageRepository implements DataRepository {
     writeJson(this.key('foodPresets'), next.foodPresets);
     writeJson(this.key('weightEntries'), next.weightEntries);
     writeJson(this.key('readingDays'), next.readingDays);
+    writeJson(this.key('stepDays'), next.stepDays);
     writeJson(this.key('books'), next.books);
     writeJson(this.key('settings'), next.settings);
 

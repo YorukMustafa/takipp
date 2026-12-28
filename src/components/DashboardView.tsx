@@ -24,6 +24,7 @@ import { buildDailyMarkdownReport } from '../utils/markdown';
 import type { TabId } from './BottomNav';
 import { CloudSyncCard } from './CloudSyncCard';
 import { ProgressRing } from './ProgressRing';
+import { StepCounterModal } from './StepCounterModal';
 import { WeeklyActivityStrip } from './WeeklyActivityStrip';
 
 interface DashboardViewProps {
@@ -37,6 +38,7 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
     nutritionDays,
     weightEntries,
     readingDays,
+    stepDays,
     books,
     settings,
     toggleNoSugarJunk,
@@ -46,6 +48,7 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
 
   const [copied, setCopied] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
+  const [stepModalOpen, setStepModalOpen] = useState(false);
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -94,6 +97,9 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
     .reduce((sum, r) => sum + r.pages, 0);
 
   const activeBook = books.find((b) => b.isActive && b.status === 'reading');
+  const stepsToday = stepDays[selectedDate]?.steps ?? 0;
+  const stepGoal = Math.max(500, settings.stepDailyGoal || 10000);
+  const stepPct = Math.min(100, Math.round((stepsToday / stepGoal) * 100));
 
   const markdownReport = buildDailyMarkdownReport({
     date: selectedDate,
@@ -103,6 +109,7 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
     latestWeight,
     pagesReadToday,
     monthlyPagesTotal,
+    stepsToday,
     activeBook,
     settings,
   });
@@ -194,6 +201,38 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
           {markdownReport}
         </pre>
       )}
+
+      {/* Compact Step Counter Pill Strip */}
+      <button
+        type="button"
+        onClick={() => setStepModalOpen(true)}
+        className="flex w-full items-center justify-between gap-3 rounded-2xl border border-white/[0.07] bg-[#121215] px-4 py-3 text-left transition hover:border-emerald-500/35 active:scale-[0.99]"
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="text-base leading-none" aria-hidden="true">
+            👟
+          </span>
+          <div className="min-w-0">
+            <div className="flex items-baseline gap-1.5 tabular-nums">
+              <span className="text-sm font-bold text-zinc-100">
+                {stepsToday.toLocaleString('tr-TR')}
+              </span>
+              <span className="text-xs text-zinc-500">
+                / {stepGoal.toLocaleString('tr-TR')} adım
+              </span>
+            </div>
+          </div>
+        </div>
+        <div className="flex items-center gap-2.5 shrink-0">
+          <div className="h-2 w-16 overflow-hidden rounded-full bg-zinc-800/90">
+            <div
+              className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+              style={{ width: `${stepPct}%` }}
+            />
+          </div>
+          <span className="text-xs font-semibold text-emerald-400 tabular-nums">%{stepPct}</span>
+        </div>
+      </button>
 
       {/* Weekly Activity Strip (Mon-Sun) */}
       <WeeklyActivityStrip />
@@ -465,6 +504,8 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
           <p className="mt-2 text-xs font-medium text-emerald-400">{backupMessage}</p>
         )}
       </section>
+      {/* Step Counter Modal */}
+      <StepCounterModal open={stepModalOpen} onClose={() => setStepModalOpen(false)} />
     </div>
   );
 }

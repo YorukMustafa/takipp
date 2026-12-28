@@ -80,6 +80,12 @@ export interface ReadingDayLog {
   updatedAt: string;
 }
 
+export interface StepDayLog {
+  date: DateKey;
+  steps: number;
+  updatedAt: string;
+}
+
 export interface Book {
   id: string;
   title: string;
@@ -97,6 +103,8 @@ export interface UserSettings {
   weightStartKg: number;
   weightGoalKg: number;
   readingDailyGoal: number;
+  stepDailyGoal: number;
+  onboardingCompleted?: boolean;
 }
 
 export interface TrackerSnapshot {
@@ -106,6 +114,7 @@ export interface TrackerSnapshot {
   foodPresets: SavedFoodPreset[];
   weightEntries: WeightEntry[];
   readingDays: Record<DateKey, ReadingDayLog>;
+  stepDays: Record<DateKey, StepDayLog>;
   books: Book[];
   settings: UserSettings;
 }
@@ -116,7 +125,25 @@ export const DEFAULT_SETTINGS: UserSettings = {
   weightStartKg: 75,
   weightGoalKg: 80,
   readingDailyGoal: 20,
+  stepDailyGoal: 10000,
 };
+
+/**
+ * Returns true if the snapshot already belongs to an existing user with saved data.
+ * Used to guarantee existing accounts never get reset or shown the Onboarding wizard.
+ */
+export function hasExistingUserData(snapshot: Partial<TrackerSnapshot>): boolean {
+  if (snapshot.settings?.onboardingCompleted) return true;
+  if (Array.isArray(snapshot.workoutDays) && snapshot.workoutDays.length > 0) return true;
+  if (Array.isArray(snapshot.foodPresets) && snapshot.foodPresets.length > 0) return true;
+  if (Array.isArray(snapshot.workoutSessions) && snapshot.workoutSessions.length > 0) return true;
+  if (Array.isArray(snapshot.weightEntries) && snapshot.weightEntries.length > 0) return true;
+  if (Array.isArray(snapshot.books) && snapshot.books.length > 0) return true;
+  if (snapshot.nutritionDays && Object.keys(snapshot.nutritionDays).length > 0) return true;
+  if (snapshot.readingDays && Object.keys(snapshot.readingDays).length > 0) return true;
+  if (snapshot.stepDays && Object.keys(snapshot.stepDays).length > 0) return true;
+  return false;
+}
 
 export const DEFAULT_FOOD_PRESETS: SavedFoodPreset[] = [
   {

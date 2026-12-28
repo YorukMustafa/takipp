@@ -3,6 +3,7 @@ import type {
   NutritionDayLog,
   ReadingDayLog,
   SavedFoodPreset,
+  StepDayLog,
   TrackerSnapshot,
   UserSettings,
   WeightEntry,
@@ -26,6 +27,7 @@ export interface DataRepository {
   saveWeightEntry(entry: WeightEntry): Promise<void>;
   deleteWeightEntry(entryId: string): Promise<void>;
   saveReadingDay(log: ReadingDayLog): Promise<void>;
+  saveStepDay(log: StepDayLog): Promise<void>;
   saveBooks(books: Book[]): Promise<void>;
   saveSettings(settings: UserSettings): Promise<void>;
   replaceSnapshot(snapshot: Partial<TrackerSnapshot>): Promise<TrackerSnapshot>;

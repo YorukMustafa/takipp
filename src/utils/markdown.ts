@@ -16,6 +16,7 @@ export interface DailyReportInput {
   latestWeight: WeightEntry | undefined;
   pagesReadToday: number;
   monthlyPagesTotal: number;
+  stepsToday: number;
   activeBook: Book | undefined;
   settings: UserSettings;
 }
@@ -29,6 +30,7 @@ export function buildDailyMarkdownReport(input: DailyReportInput): string {
     latestWeight,
     pagesReadToday,
     monthlyPagesTotal,
+    stepsToday,
     activeBook,
     settings,
   } = input;
@@ -75,6 +77,7 @@ export function buildDailyMarkdownReport(input: DailyReportInput): string {
         : 'Kayıt yok'
     }`,
     `- **Şeker / Abur Cubur Yok:** ${noSugar ? 'Evet' : 'Hayır'} (Seri: ${noSugarStreak} gün)`,
+    `- **Adım:** ${stepsToday.toLocaleString('tr-TR')} / ${(settings.stepDailyGoal || 10000).toLocaleString('tr-TR')} adım`,
     `- **Okuma:** ${pagesReadToday} / ${settings.readingDailyGoal} sayfa (Aylık toplam: ${monthlyPagesTotal} sayfa)`,
   ];
 

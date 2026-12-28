@@ -4,12 +4,21 @@ import { BottomNav, type TabId } from './components/BottomNav';
 import { DashboardView } from './components/DashboardView';
 import { DateHeader } from './components/DateHeader';
 import { NutritionView } from './components/NutritionView';
+import { OnboardingWizard } from './components/OnboardingWizard';
 import { ReadingView } from './components/ReadingView';
 import { WorkoutView } from './components/WorkoutView';
 import { TrackerProvider, useTracker } from './context/TrackerContext';
 
 function AppShell() {
-  const { authReady, loading, syncConfigured, syncUserEmail, guestMode } = useTracker();
+  const {
+    authReady,
+    loading,
+    passwordRecoveryMode,
+    needsOnboarding,
+    syncConfigured,
+    syncUserEmail,
+    guestMode,
+  } = useTracker();
   const [activeTab, setActiveTab] = useState<TabId>('dashboard');
 
   if (!authReady) {
@@ -20,8 +29,16 @@ function AppShell() {
     );
   }
 
+  if (passwordRecoveryMode) {
+    return <AuthScreen />;
+  }
+
   if (syncConfigured && !syncUserEmail && !guestMode) {
     return <AuthScreen />;
+  }
+
+  if (needsOnboarding) {
+    return <OnboardingWizard />;
   }
 
   return (
