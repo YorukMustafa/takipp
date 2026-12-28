@@ -1,7 +1,6 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import {
   Bookmark,
-  Camera,
   Check,
   ClipboardList,
   Flame,
@@ -17,14 +16,9 @@ import {
 import { useTracker } from '../context/TrackerContext';
 import type { SavedFoodPreset } from '../data';
 import { TURKISH_FOOD_DATABASE } from '../data/turkishFoodDatabase';
+import { calculateStepBurnedKcal } from '../utils/calories';
 import { calculateNoSugarStreak, formatShortTurkishDate } from '../utils/date';
 import { FoodSearchModal } from './FoodSearchModal';
-import {
-  MealPhotoModal,
-  analyzeMealImage,
-  compressImageToBase64,
-  type MealEstimateResult,
-} from './MealPhotoModal';
 import { WeightChart } from './WeightChart';
 
 const QUICK_PROTEIN_AMOUNTS = [10, 25, 30] as const;
@@ -35,6 +29,7 @@ export function NutritionView() {
     nutritionDays,
     foodPresets,
     weightEntries,
+    stepDays,
     settings,
     addFoodEntry,
     deleteFoodEntry,
@@ -71,24 +66,25 @@ export function NutritionView() {
   const [weightStartDraft, setWeightStartDraft] = useState(String(settings.weightStartKg));
   const [weightGoalDraft, setWeightGoalDraft] = useState(String(settings.weightGoalKg));
 
-  // Meal Photo AI Estimator & Food Search state
+  // Food Search state
   const [foodSearchOpen, setFoodSearchOpen] = useState(false);
-  const photoInputRef = useRef<HTMLInputElement>(null);
-  const [photoModalOpen, setPhotoModalOpen] = useState(false);
-  const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
-  const [photoAnalyzing, setPhotoAnalyzing] = useState(false);
-  const [photoEstimate, setPhotoEstimate] = useState<MealEstimateResult | null>(null);
-  const [photoError, setPhotoError] = useState<string | null>(null);
 
   const dayLog = nutritionDays[selectedDate];
   const entries = dayLog?.entries ?? [];
   const checkedPresetIds = new Set(entries.filter((e) => e.presetId).map((e) => e.presetId!));
   const checkedPresetsCount = foodPresets.filter((p) => checkedPresetIds.has(p.id)).length;
-  const totalKcal = entries.reduce((sum, e) => sum + e.kcal, 0);
+  const foodKcal = entries.reduce((sum, e) => sum + e.kcal, 0);
   const totalProtein = entries.reduce((sum, e) => sum + e.proteinGrams, 0);
 
-  const remainingKcal = settings.calorieTarget - totalKcal;
-  const kcalPct = Math.min(100, Math.round((totalKcal / Math.max(1, settings.calorieTarget)) * 100));
+  const latestWeight = weightEntries[0];
+  const stepsToday = stepDays[selectedDate]?.steps ?? 0;
+  const burnedStepKcal = calculateStepBurnedKcal(
+    stepsToday,
+    latestWeight?.weightKg ?? settings.weightStartKg,
+  );
+  const netKcal = Math.max(0, foodKcal - burnedStepKcal);
+  const remainingKcal = settings.calorieTarget - netKcal;
+  const kcalPct = Math.min(100, Math.round((netKcal / Math.max(1, settings.calorieTarget)) * 100));
 
   const remainingProtein = Math.max(0, settings.proteinTarget - totalProtein);
   const proteinPct = Math.min(
@@ -99,7 +95,6 @@ export function NutritionView() {
   const noSugar = dayLog?.noSugarJunk ?? false;
   const streak = calculateNoSugarStreak(nutritionDays, selectedDate);
 
-  const latestWeight = weightEntries[0];
   const weightRange = Math.max(0.1, settings.weightGoalKg - settings.weightStartKg);
   const weightProgressPct = latestWeight
     ? Math.max(
@@ -191,33 +186,6 @@ export function NutritionView() {
       await updateSettings({ weightStartKg: start, weightGoalKg: goal });
     }
     setEditingWeightGoal(false);
-  }
-
-  async function handlePhotoSelected(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-
-    setPhotoModalOpen(true);
-    setPhotoAnalyzing(true);
-    setPhotoEstimate(null);
-    setPhotoError(null);
-    setPhotoPreviewUrl(null);
-
-    try {
-      const { base64, previewUrl, mimeType } = await compressImageToBase64(file);
-      setPhotoPreviewUrl(previewUrl);
-      const result = await analyzeMealImage(base64, mimeType);
-      if (result.data) {
-        setPhotoEstimate(result.data);
-      } else {
-        setPhotoError(result.error ?? 'Fotoğraf analiz edilemedi.');
-      }
-    } catch (err) {
-      setPhotoError(err instanceof Error ? err.message : 'Fotoğraf işlenemedi.');
-    } finally {
-      setPhotoAnalyzing(false);
-    }
   }
 
   return (
@@ -314,7 +282,7 @@ export function NutritionView() {
 
           <div className="flex items-baseline justify-between tabular-nums">
             <div className="flex items-baseline gap-1.5">
-              <span className="text-2xl font-bold text-zinc-100">{totalKcal}</span>
+              <span className="text-2xl font-bold text-zinc-100">{netKcal}</span>
               <span className="text-xs text-zinc-500">/ {settings.calorieTarget} kcal</span>
             </div>
             <span
@@ -327,6 +295,14 @@ export function NutritionView() {
                 : `${Math.abs(remainingKcal)} kcal fazla`}
             </span>
           </div>
+
+          {burnedStepKcal > 0 && (
+            <p className="text-[11px] text-zinc-500 tabular-nums">
+              Yemek: {foodKcal} kcal · Yürüyüş:{' '}
+              <span className="font-medium text-emerald-400">-{burnedStepKcal} kcal</span> (Net:{' '}
+              {netKcal} kcal)
+            </p>
+          )}
 
           <div className="h-2.5 w-full overflow-hidden rounded-full bg-zinc-800/90">
             <div
@@ -650,25 +626,7 @@ export function NutritionView() {
 
         {/* Meal / Food Entry Form */}
         <form onSubmit={handleAddFood} className="space-y-2.5 border-t border-white/[0.06] pt-3.5">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-semibold text-zinc-200">Öğün / Yiyecek Ekle</p>
-            <button
-              type="button"
-              onClick={() => photoInputRef.current?.click()}
-              className="flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-400 transition hover:bg-emerald-500/20 active:scale-95"
-            >
-              <Camera className="h-3.5 w-3.5" />
-              <span>Fotoğraftan Hesapla</span>
-            </button>
-            <input
-              ref={photoInputRef}
-              type="file"
-              accept="image/*"
-              capture="environment"
-              onChange={handlePhotoSelected}
-              className="hidden"
-            />
-          </div>
+          <p className="text-xs font-semibold text-zinc-200">Manuel Öğün / Yiyecek Ekle</p>
           <input
             type="text"
             value={foodName}
@@ -871,18 +829,6 @@ export function NutritionView() {
           if (saveAsPreset) {
             await addFoodPreset({ name, kcal, proteinGrams });
           }
-        }}
-      />
-
-      <MealPhotoModal
-        open={photoModalOpen}
-        previewUrl={photoPreviewUrl}
-        analyzing={photoAnalyzing}
-        estimate={photoEstimate}
-        error={photoError}
-        onClose={() => setPhotoModalOpen(false)}
-        onConfirm={async (entry) => {
-          await addFoodEntry(selectedDate, entry);
         }}
       />
     </div>

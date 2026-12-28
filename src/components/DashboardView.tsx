@@ -15,6 +15,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { useTracker } from '../context/TrackerContext';
+import { calculateStepBurnedKcal } from '../utils/calories';
 import {
   calculateNoSugarStreak,
   formatTurkishDate,
@@ -66,15 +67,24 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
   const workoutPct = totalSets > 0 ? Math.round((completedSets / totalSets) * 100) : workoutDone ? 100 : 0;
 
   const nutritionLog = nutritionDays[selectedDate];
-  const totalKcal = (nutritionLog?.entries ?? []).reduce((sum, e) => sum + e.kcal, 0);
+  const foodKcal = (nutritionLog?.entries ?? []).reduce((sum, e) => sum + e.kcal, 0);
   const totalProtein = (nutritionLog?.entries ?? []).reduce((sum, e) => sum + e.proteinGrams, 0);
-  const remainingKcal = settings.calorieTarget - totalKcal;
-  const remainingProtein = Math.max(0, settings.proteinTarget - totalProtein);
 
   const noSugar = nutritionLog?.noSugarJunk ?? false;
   const noSugarStreak = calculateNoSugarStreak(nutritionDays, selectedDate);
 
   const latestWeight = weightEntries[0];
+  const stepsToday = stepDays[selectedDate]?.steps ?? 0;
+  const stepGoal = Math.max(500, settings.stepDailyGoal || 10000);
+  const stepPct = Math.min(100, Math.round((stepsToday / stepGoal) * 100));
+  const burnedStepKcal = calculateStepBurnedKcal(
+    stepsToday,
+    latestWeight?.weightKg ?? settings.weightStartKg,
+  );
+  const netKcal = Math.max(0, foodKcal - burnedStepKcal);
+  const remainingKcal = settings.calorieTarget - netKcal;
+  const remainingProtein = Math.max(0, settings.proteinTarget - totalProtein);
+
   const weightRange = Math.max(0.1, settings.weightGoalKg - settings.weightStartKg);
   const weightProgressPct = latestWeight
     ? Math.max(
@@ -97,9 +107,6 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
     .reduce((sum, r) => sum + r.pages, 0);
 
   const activeBook = books.find((b) => b.isActive && b.status === 'reading');
-  const stepsToday = stepDays[selectedDate]?.steps ?? 0;
-  const stepGoal = Math.max(500, settings.stepDailyGoal || 10000);
-  const stepPct = Math.min(100, Math.round((stepsToday / stepGoal) * 100));
 
   const markdownReport = buildDailyMarkdownReport({
     date: selectedDate,
@@ -221,6 +228,11 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
                 / {stepGoal.toLocaleString('tr-TR')} adım
               </span>
             </div>
+            {burnedStepKcal > 0 && (
+              <p className="text-[11px] font-medium text-emerald-400 tabular-nums">
+                -{burnedStepKcal} kcal yakıldı (kaloriden düşüldü)
+              </p>
+            )}
           </div>
         </div>
         <div className="flex items-center gap-2.5 shrink-0">
@@ -256,11 +268,11 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
           {/* Calorie Ring */}
           <div className="flex flex-col items-center">
             <ProgressRing
-              value={totalKcal}
+              value={netKcal}
               max={settings.calorieTarget}
               isWarning={remainingKcal < 0}
-              centerLabel={String(totalKcal)}
-              centerSublabel="kcal"
+              centerLabel={String(netKcal)}
+              centerSublabel={burnedStepKcal > 0 ? 'net kcal' : 'kcal'}
             />
             <div className="mt-2.5 text-center">
               <p className="text-xs font-semibold text-zinc-200">Kalori</p>
@@ -273,6 +285,11 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
                   ? `${remainingKcal} kcal kaldı`
                   : `${Math.abs(remainingKcal)} kcal fazla`}
               </p>
+              {burnedStepKcal > 0 && (
+                <p className="mt-0.5 text-[10px] text-emerald-400/90 tabular-nums">
+                  Yürüyüş: -{burnedStepKcal} kcal
+                </p>
+              )}
             </div>
           </div>
 

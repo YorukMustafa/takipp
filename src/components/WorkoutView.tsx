@@ -1,11 +1,15 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Dumbbell,
+  Flame,
+  Footprints,
   History,
+  Minus,
   Pencil,
   Play,
   Plus,
@@ -14,15 +18,21 @@ import {
 } from 'lucide-react';
 import { useTracker } from '../context/TrackerContext';
 import type { ExerciseTemplate, WorkoutDay, WorkoutSession } from '../data';
+import { calculateStepBurnedKcal, estimateWalkingKm } from '../utils/calories';
 import { createId, formatShortTurkishDate } from '../utils/date';
 
-type WorkoutSubTab = 'log' | 'program';
+type WorkoutSubTab = 'log' | 'walk' | 'program';
+
+const WALK_QUICK_INCREMENTS = [500, 1000, 2500] as const;
 
 export function WorkoutView() {
   const {
     selectedDate,
     workoutDays,
     workoutSessions,
+    stepDays,
+    weightEntries,
+    settings,
     addWorkoutDay,
     updateWorkoutDay,
     deleteWorkoutDay,
@@ -33,10 +43,91 @@ export function WorkoutView() {
     updateSession,
     deleteSession,
     getPreviousExerciseRef,
+    setSteps,
+    addSteps,
+    updateSettings,
   } = useTracker();
 
   const [subTab, setSubTab] = useState<WorkoutSubTab>(workoutDays.length === 0 ? 'program' : 'log');
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+
+  // Walking / Steps state
+  const currentSteps = stepDays[selectedDate]?.steps ?? 0;
+  const stepGoal = Math.max(500, settings.stepDailyGoal || 10000);
+  const stepPct = Math.min(100, Math.round((currentSteps / stepGoal) * 100));
+  const burnedStepKcal = calculateStepBurnedKcal(
+    currentSteps,
+    weightEntries[0]?.weightKg ?? settings.weightStartKg,
+  );
+  const walkingKm = estimateWalkingKm(currentSteps);
+  const [stepManualInput, setStepManualInput] = useState(String(currentSteps));
+  const [editingStepGoal, setEditingStepGoal] = useState(false);
+  const [stepGoalDraft, setStepGoalDraft] = useState(String(stepGoal));
+  const [sensorActive, setSensorActive] = useState(false);
+  const [sensorMessage, setSensorMessage] = useState<string | null>(null);
+  const lastStepTsRef = useRef(0);
+  const lastMagRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setStepManualInput(String(stepDays[selectedDate]?.steps ?? 0));
+  }, [selectedDate, stepDays]);
+
+  useEffect(() => {
+    if (!sensorActive) return;
+    const handleMotion = (event: DeviceMotionEvent) => {
+      const acc = event.accelerationIncludingGravity ?? event.acceleration;
+      if (!acc) return;
+      const mag = Math.sqrt((acc.x ?? 0) ** 2 + (acc.y ?? 0) ** 2 + (acc.z ?? 0) ** 2);
+      if (lastMagRef.current !== null) {
+        const now = Date.now();
+        if (Math.abs(mag - lastMagRef.current) > 2.2 && now - lastStepTsRef.current > 360) {
+          lastStepTsRef.current = now;
+          void addSteps(selectedDate, 1);
+        }
+      }
+      lastMagRef.current = mag;
+    };
+    window.addEventListener('devicemotion', handleMotion);
+    return () => {
+      window.removeEventListener('devicemotion', handleMotion);
+      lastMagRef.current = null;
+    };
+  }, [sensorActive, selectedDate, addSteps]);
+
+  async function toggleWalkSensor() {
+    setSensorMessage(null);
+    if (sensorActive) {
+      setSensorActive(false);
+      return;
+    }
+    if (typeof window === 'undefined' || !('DeviceMotionEvent' in window)) {
+      setSensorMessage('Bu cihaz hareket sensörünü desteklemiyor.');
+      return;
+    }
+    const dm = DeviceMotionEvent as unknown as {
+      requestPermission?: () => Promise<'granted' | 'denied'>;
+    };
+    if (typeof dm.requestPermission === 'function') {
+      try {
+        const perm = await dm.requestPermission();
+        if (perm !== 'granted') {
+          setSensorMessage('Hareket sensörü izni verilmedi.');
+          return;
+        }
+      } catch {
+        setSensorMessage('Sensör izni alınamadı.');
+        return;
+      }
+    }
+    setSensorActive(true);
+  }
+
+  async function handleSaveStepGoal(e: React.FormEvent) {
+    e.preventDefault();
+    const parsed = Math.max(500, Math.min(100000, Math.round(Number(stepGoalDraft) || 10000)));
+    await updateSettings({ stepDailyGoal: parsed });
+    setEditingStepGoal(false);
+  }
 
   // Program Builder states
   const [newDayName, setNewDayName] = useState('');
@@ -169,7 +260,7 @@ export function WorkoutView() {
   return (
     <div className="space-y-4">
       {/* Sub-tab Switcher */}
-      <div className="grid grid-cols-2 rounded-xl border border-white/[0.07] bg-[#121215] p-1">
+      <div className="grid grid-cols-3 rounded-xl border border-white/[0.07] bg-[#121215] p-1">
         <button
           type="button"
           onClick={() => setSubTab('log')}
@@ -179,7 +270,18 @@ export function WorkoutView() {
               : 'text-zinc-400 hover:text-zinc-200'
           }`}
         >
-          Antrenman Kaydet
+          Antrenman
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab('walk')}
+          className={`rounded-lg py-2 text-xs font-semibold transition ${
+            subTab === 'walk'
+              ? 'bg-emerald-500 text-zinc-950 shadow-sm'
+              : 'text-zinc-400 hover:text-zinc-200'
+          }`}
+        >
+          Yürüyüş
         </button>
         <button
           type="button"
@@ -193,6 +295,183 @@ export function WorkoutView() {
           Programım ({workoutDays.length})
         </button>
       </div>
+
+      {/* WALKING / STEPS TAB */}
+      {subTab === 'walk' && (
+        <div className="space-y-4">
+          <section className="rounded-2xl border border-white/[0.07] bg-[#121215] p-4 space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Footprints className="h-4 w-4 text-emerald-500" />
+                <h2 className="text-sm font-semibold text-zinc-100">Günlük Yürüyüş & Adım</h2>
+              </div>
+              {!editingStepGoal && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStepGoalDraft(String(stepGoal));
+                    setEditingStepGoal(true);
+                  }}
+                  className="flex items-center gap-1 rounded-lg border border-white/[0.07] bg-zinc-900 px-2.5 py-1 text-xs font-medium text-zinc-400 hover:text-zinc-200"
+                >
+                  <Pencil className="h-3 w-3" />
+                  <span>Hedef: {stepGoal.toLocaleString('tr-TR')}</span>
+                </button>
+              )}
+            </div>
+
+            {editingStepGoal && (
+              <form onSubmit={handleSaveStepGoal} className="flex items-center gap-2">
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min="500"
+                  step="500"
+                  value={stepGoalDraft}
+                  onChange={(e) => setStepGoalDraft(e.target.value)}
+                  autoFocus
+                  className="h-10 flex-1 rounded-xl border border-emerald-500/50 bg-zinc-950 px-3 text-sm text-zinc-100 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  className="h-10 rounded-xl bg-emerald-500 px-3.5 text-xs font-semibold text-zinc-950"
+                >
+                  Kaydet
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingStepGoal(false)}
+                  className="h-10 rounded-xl bg-zinc-800 px-3 text-xs font-medium text-zinc-300"
+                >
+                  İptal
+                </button>
+              </form>
+            )}
+
+            {/* Stats + Progress */}
+            <div className="rounded-xl border border-white/[0.06] bg-zinc-950/60 p-4 space-y-3">
+              <div className="flex items-baseline justify-between tabular-nums">
+                <div className="flex items-baseline gap-1.5">
+                  <span className="text-3xl font-bold tracking-tight text-zinc-100">
+                    {currentSteps.toLocaleString('tr-TR')}
+                  </span>
+                  <span className="text-xs text-zinc-500">/ {stepGoal.toLocaleString('tr-TR')} adım</span>
+                </div>
+                <span className="text-xs font-bold text-emerald-400">%{stepPct}</span>
+              </div>
+
+              <div className="h-2.5 w-full overflow-hidden rounded-full bg-zinc-800/90">
+                <div
+                  className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+                  style={{ width: `${stepPct}%` }}
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/[0.07] p-2.5">
+                  <p className="flex items-center gap-1 text-[11px] font-medium text-emerald-400">
+                    <Flame className="h-3.5 w-3.5" />
+                    Yakılan Kalori
+                  </p>
+                  <p className="mt-0.5 text-lg font-bold text-zinc-100 tabular-nums">
+                    -{burnedStepKcal} kcal
+                  </p>
+                  <p className="text-[10px] text-zinc-400">Yemek kalorisinden düşülür</p>
+                </div>
+                <div className="rounded-xl border border-white/[0.06] bg-zinc-900/70 p-2.5">
+                  <p className="text-[11px] font-medium text-zinc-400">Tahmini Mesafe</p>
+                  <p className="mt-0.5 text-lg font-bold text-zinc-100 tabular-nums">
+                    ~{walkingKm} km
+                  </p>
+                  <p className="text-[10px] text-zinc-500">Kilo bazlı hesaplanır</p>
+                </div>
+              </div>
+            </div>
+
+            {/* Quick Add Buttons */}
+            <div className="grid grid-cols-3 gap-2">
+              {WALK_QUICK_INCREMENTS.map((inc) => (
+                <button
+                  key={inc}
+                  type="button"
+                  onClick={() => addSteps(selectedDate, inc)}
+                  className="rounded-xl border border-white/[0.08] bg-zinc-900 py-2.5 text-sm font-semibold text-emerald-400 tabular-nums transition hover:border-emerald-500/40 hover:bg-emerald-500/10 active:scale-95"
+                >
+                  +{inc.toLocaleString('tr-TR')}
+                </button>
+              ))}
+            </div>
+
+            {/* Manual Input */}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => addSteps(selectedDate, -500)}
+                disabled={currentSteps === 0}
+                aria-label="500 adım azalt"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-zinc-950 text-zinc-300 hover:bg-zinc-900 active:scale-95 disabled:opacity-30"
+              >
+                <Minus className="h-4 w-4" />
+              </button>
+              <input
+                type="number"
+                inputMode="numeric"
+                min="0"
+                value={stepManualInput}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  setStepManualInput(raw);
+                  if (raw === '') {
+                    void setSteps(selectedDate, 0);
+                  } else {
+                    const parsed = Number(raw);
+                    if (Number.isFinite(parsed) && parsed >= 0) {
+                      void setSteps(selectedDate, parsed);
+                    }
+                  }
+                }}
+                aria-label="Manuel adım sayısı"
+                className="h-11 flex-1 rounded-xl border border-white/[0.08] bg-zinc-950 px-3 text-center text-base font-bold text-zinc-100 tabular-nums focus:border-emerald-500/60 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => addSteps(selectedDate, 500)}
+                aria-label="500 adım ekle"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-zinc-950 text-zinc-300 hover:bg-zinc-900 active:scale-95"
+              >
+                <Plus className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Walking Sensor Mode */}
+            <div className="rounded-xl border border-white/[0.07] bg-zinc-950/60 p-3.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Activity
+                    className={`h-4 w-4 ${sensorActive ? 'text-emerald-400 animate-pulse' : 'text-zinc-500'}`}
+                  />
+                  <div>
+                    <p className="text-xs font-semibold text-zinc-200">Yürüyüş Modu (Sensör)</p>
+                    <p className="text-[11px] text-zinc-500">Ekran açıkken çalışır</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={toggleWalkSensor}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition active:scale-95 ${
+                    sensorActive
+                      ? 'bg-emerald-500 text-zinc-950'
+                      : 'border border-white/[0.08] bg-zinc-900 text-zinc-300 hover:border-emerald-500/40'
+                  }`}
+                >
+                  {sensorActive ? 'Durdur' : 'Başlat'}
+                </button>
+              </div>
+              {sensorMessage && <p className="text-xs text-amber-400">{sensorMessage}</p>}
+            </div>
+          </section>
+        </div>
+      )}
 
       {/* PROGRAM BUILDER TAB */}
       {subTab === 'program' && (

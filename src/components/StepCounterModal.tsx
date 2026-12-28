@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Activity, Footprints, Minus, Pencil, Plus, X } from 'lucide-react';
+import { Activity, Flame, Footprints, Minus, Pencil, Plus, X } from 'lucide-react';
 import { useTracker } from '../context/TrackerContext';
+import { calculateStepBurnedKcal, estimateWalkingKm } from '../utils/calories';
 
 interface StepCounterModalProps {
   open: boolean;
@@ -10,11 +11,17 @@ interface StepCounterModalProps {
 const QUICK_INCREMENTS = [500, 1000, 2500] as const;
 
 export function StepCounterModal({ open, onClose }: StepCounterModalProps) {
-  const { selectedDate, stepDays, settings, setSteps, addSteps, updateSettings } = useTracker();
+  const { selectedDate, stepDays, weightEntries, settings, setSteps, addSteps, updateSettings } =
+    useTracker();
 
   const currentSteps = stepDays[selectedDate]?.steps ?? 0;
   const goal = Math.max(500, settings.stepDailyGoal || 10000);
   const pct = Math.min(100, Math.round((currentSteps / goal) * 100));
+  const burnedKcal = calculateStepBurnedKcal(
+    currentSteps,
+    weightEntries[0]?.weightKg ?? settings.weightStartKg,
+  );
+  const km = estimateWalkingKm(currentSteps);
 
   const [manualInput, setManualInput] = useState(String(currentSteps));
   const [editingGoal, setEditingGoal] = useState(false);
@@ -195,6 +202,13 @@ export function StepCounterModal({ open, onClose }: StepCounterModalProps) {
               className="h-full rounded-full bg-emerald-500 transition-all duration-300"
               style={{ width: `${pct}%` }}
             />
+          </div>
+
+          <div className="flex items-center justify-between pt-0.5 text-xs tabular-nums">
+            <span className="flex items-center gap-1 font-semibold text-emerald-400">
+              <Flame className="h-3.5 w-3.5" />-{burnedKcal} kcal (kaloriden düşülür)
+            </span>
+            <span className="text-zinc-500">~{km} km</span>
           </div>
         </div>
 

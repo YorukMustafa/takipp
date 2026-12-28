@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Check, Dumbbell, Flame, Sparkles, Utensils } from 'lucide-react';
+import { Flame, Sparkles, Utensils } from 'lucide-react';
 import { useTracker } from '../context/TrackerContext';
 
 type Gender = 'male' | 'female';
@@ -30,7 +30,6 @@ export function OnboardingWizard() {
   const [targetWeightKg, setTargetWeightKg] = useState('80');
   const [activity, setActivity] = useState<ActivityLevel>('moderate');
   const [goal, setGoal] = useState<GoalType>('gain');
-  const [templateChoice, setTemplateChoice] = useState<'empty' | 'pplpp'>('empty');
   const [saving, setSaving] = useState(false);
 
   const calculated = useMemo(() => {
@@ -59,7 +58,7 @@ export function OnboardingWizard() {
         proteinTarget: calculated.proteinTarget,
         currentWeightKg: calculated.currentWeight,
         targetWeightKg: targetW,
-        usePplppTemplate: templateChoice === 'pplpp',
+        usePplppTemplate: false,
       });
     } finally {
       setSaving(false);
@@ -231,68 +230,6 @@ export function OnboardingWizard() {
               </div>
             </div>
           </div>
-        </section>
-
-        {/* Starting Template Choice */}
-        <section className="rounded-2xl border border-white/[0.08] bg-[#121215] p-4 space-y-2.5">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-            Başlangıç Şablonu
-          </p>
-
-          <button
-            type="button"
-            onClick={() => setTemplateChoice('empty')}
-            className={`flex w-full items-start gap-3 rounded-xl border p-3 text-left transition ${
-              templateChoice === 'empty'
-                ? 'border-emerald-500/50 bg-emerald-500/10'
-                : 'border-white/[0.07] bg-zinc-950/60 hover:border-white/[0.14]'
-            }`}
-          >
-            <div
-              className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${
-                templateChoice === 'empty'
-                  ? 'border-emerald-500 bg-emerald-500 text-zinc-950'
-                  : 'border-zinc-700 text-transparent'
-              }`}
-            >
-              <Check className="h-3 w-3" strokeWidth={3} />
-            </div>
-            <div>
-              <p className="text-sm font-semibold text-zinc-100">Boş başla</p>
-              <p className="text-xs text-zinc-400">
-                Kendi antrenman programımı ve sık yediğim öğünlerimi kendim oluşturacağım.
-              </p>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setTemplateChoice('pplpp')}
-            className={`flex w-full items-start gap-3 rounded-xl border p-3 text-left transition ${
-              templateChoice === 'pplpp'
-                ? 'border-emerald-500/50 bg-emerald-500/10'
-                : 'border-white/[0.07] bg-zinc-950/60 hover:border-white/[0.14]'
-            }`}
-          >
-            <div
-              className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${
-                templateChoice === 'pplpp'
-                  ? 'border-emerald-500 bg-emerald-500 text-zinc-950'
-                  : 'border-zinc-700 text-transparent'
-              }`}
-            >
-              <Check className="h-3 w-3" strokeWidth={3} />
-            </div>
-            <div>
-              <p className="flex items-center gap-1.5 text-sm font-semibold text-zinc-100">
-                <Dumbbell className="h-3.5 w-3.5 text-emerald-400" />
-                <span>Hazır 5 günlük PPLPP şablonuyla başla</span>
-              </p>
-              <p className="text-xs text-zinc-400">
-                Push / Pull / Bacak / Push / Pull programı hazır gelsin (istediğin gibi düzenleyebilirsin).
-              </p>
-            </div>
-          </button>
         </section>
 
         <button

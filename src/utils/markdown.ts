@@ -6,6 +6,7 @@ import type {
   WeightEntry,
   WorkoutSession,
 } from '../data/types';
+import { calculateStepBurnedKcal } from './calories';
 import { formatTurkishDate } from './date';
 
 export interface DailyReportInput {
@@ -36,9 +37,14 @@ export function buildDailyMarkdownReport(input: DailyReportInput): string {
   } = input;
 
   const entries = nutritionLog?.entries ?? [];
-  const totalKcal = entries.reduce((sum, e) => sum + e.kcal, 0);
+  const foodKcal = entries.reduce((sum, e) => sum + e.kcal, 0);
+  const burnedStepKcal = calculateStepBurnedKcal(
+    stepsToday,
+    latestWeight?.weightKg ?? settings.weightStartKg,
+  );
+  const netKcal = Math.max(0, foodKcal - burnedStepKcal);
   const totalProtein = entries.reduce((sum, e) => sum + e.proteinGrams, 0);
-  const remainingKcal = settings.calorieTarget - totalKcal;
+  const remainingKcal = settings.calorieTarget - netKcal;
   const noSugar = nutritionLog?.noSugarJunk ?? false;
 
   const checkedMeals = entries.filter((e) => Boolean(e.presetId));
@@ -67,9 +73,9 @@ export function buildDailyMarkdownReport(input: DailyReportInput): string {
         ? `Tamamlandı (${workoutSessions.map((s) => s.workoutDayName).join(', ')} — ${completedSets}/${totalSets} set)`
         : 'Yapılmadı'
     }`,
-    `- **Kalori:** ${totalKcal} / ${settings.calorieTarget} kcal (${
+    `- **Kalori (Net):** ${netKcal} / ${settings.calorieTarget} kcal (${
       remainingKcal >= 0 ? `Kalan: ${remainingKcal} kcal` : `Fazla: ${Math.abs(remainingKcal)} kcal`
-    })`,
+    })${burnedStepKcal > 0 ? ` [Yemek: ${foodKcal} · Yürüyüş: -${burnedStepKcal} kcal]` : ''}`,
     `- **Protein:** ${totalProtein} / ${settings.proteinTarget} g`,
     `- **Kilo:** ${
       latestWeight
@@ -77,7 +83,7 @@ export function buildDailyMarkdownReport(input: DailyReportInput): string {
         : 'Kayıt yok'
     }`,
     `- **Şeker / Abur Cubur Yok:** ${noSugar ? 'Evet' : 'Hayır'} (Seri: ${noSugarStreak} gün)`,
-    `- **Adım:** ${stepsToday.toLocaleString('tr-TR')} / ${(settings.stepDailyGoal || 10000).toLocaleString('tr-TR')} adım`,
+    `- **Yürüyüş / Adım:** ${stepsToday.toLocaleString('tr-TR')} / ${(settings.stepDailyGoal || 10000).toLocaleString('tr-TR')} adım (-${burnedStepKcal} kcal)`,
     `- **Okuma:** ${pagesReadToday} / ${settings.readingDailyGoal} sayfa (Aylık toplam: ${monthlyPagesTotal} sayfa)`,
   ];
 
