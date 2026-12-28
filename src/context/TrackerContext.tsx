@@ -105,6 +105,7 @@ interface TrackerContextValue {
     proteinTarget: number;
     currentWeightKg: number;
     targetWeightKg: number;
+    heightCm?: number;
     usePplppTemplate: boolean;
   }) => Promise<void>;
 
@@ -884,6 +885,7 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       proteinTarget: number;
       currentWeightKg: number;
       targetWeightKg: number;
+      heightCm?: number;
       usePplppTemplate: boolean;
     }) => {
       const todayKey = toDateKey();
@@ -910,6 +912,7 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
         proteinTarget: Math.max(40, Math.round(input.proteinTarget)),
         weightStartKg: startKg,
         weightGoalKg: goalKg === startKg ? Math.round((startKg + 5) * 10) / 10 : goalKg,
+        heightCm: input.heightCm ? Math.max(120, Math.min(230, Math.round(input.heightCm))) : 175,
         readingDailyGoal: 20,
         stepDailyGoal: 10000,
         onboardingCompleted: true,

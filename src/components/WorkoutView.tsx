@@ -59,7 +59,7 @@ export function WorkoutView() {
     currentSteps,
     weightEntries[0]?.weightKg ?? settings.weightStartKg,
   );
-  const walkingKm = estimateWalkingKm(currentSteps);
+  const walkingKm = estimateWalkingKm(currentSteps, settings.heightCm ?? 175);
   const [stepManualInput, setStepManualInput] = useState(String(currentSteps));
   const [editingStepGoal, setEditingStepGoal] = useState(false);
   const [stepGoalDraft, setStepGoalDraft] = useState(String(stepGoal));
@@ -383,7 +383,9 @@ export function WorkoutView() {
                   <p className="mt-0.5 text-lg font-bold text-zinc-100 tabular-nums">
                     ~{walkingKm} km
                   </p>
-                  <p className="text-[10px] text-zinc-500">Kilo bazlı hesaplanır</p>
+                  <p className="text-[10px] text-zinc-500">
+                    Boy bazlı ({settings.heightCm ?? 175} cm)
+                  </p>
                 </div>
               </div>
             </div>

@@ -102,6 +102,7 @@ export interface UserSettings {
   proteinTarget: number;
   weightStartKg: number;
   weightGoalKg: number;
+  heightCm?: number;
   readingDailyGoal: number;
   stepDailyGoal: number;
   onboardingCompleted?: boolean;
@@ -124,6 +125,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   proteinTarget: 120,
   weightStartKg: 75,
   weightGoalKg: 80,
+  heightCm: 175,
   readingDailyGoal: 20,
   stepDailyGoal: 10000,
 };

@@ -8,7 +8,12 @@ export function calculateStepBurnedKcal(steps: number, weightKg: number): number
   return Math.round(steps * 0.04 * (safeWeight / 70));
 }
 
-export function estimateWalkingKm(steps: number): string {
+/**
+ * Estimates walking distance (km) from steps using height-based stride length (~0.415 × height).
+ */
+export function estimateWalkingKm(steps: number, heightCm = 175): string {
   if (!Number.isFinite(steps) || steps <= 0) return '0.0';
-  return ((steps * 0.74) / 1000).toFixed(1);
+  const safeHeight = Number.isFinite(heightCm) && heightCm > 0 ? Math.max(120, Math.min(230, heightCm)) : 175;
+  const strideMeters = (safeHeight * 0.415) / 100;
+  return ((steps * strideMeters) / 1000).toFixed(1);
 }

@@ -58,6 +58,7 @@ export function OnboardingWizard() {
         proteinTarget: calculated.proteinTarget,
         currentWeightKg: calculated.currentWeight,
         targetWeightKg: targetW,
+        heightCm: Number(heightCm) || 175,
         usePplppTemplate: false,
       });
     } finally {

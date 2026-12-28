@@ -21,7 +21,7 @@ export function StepCounterModal({ open, onClose }: StepCounterModalProps) {
     currentSteps,
     weightEntries[0]?.weightKg ?? settings.weightStartKg,
   );
-  const km = estimateWalkingKm(currentSteps);
+  const km = estimateWalkingKm(currentSteps, settings.heightCm ?? 175);
 
   const [manualInput, setManualInput] = useState(String(currentSteps));
   const [editingGoal, setEditingGoal] = useState(false);
